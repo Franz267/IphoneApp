@@ -15,7 +15,8 @@ import {
   TrendingUp,
   ArrowUp,
   ArrowDown,
-  Target
+  Target,
+  History
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
@@ -28,7 +29,7 @@ import {
 import { soundManager } from '../../utils/audio';
 import { RestTimerOverlay } from './RestTimerOverlay';
 import { ExercisePicker, CATEGORY_LABELS } from './ExercisePicker';
-import { formatKg, getLastPerformance, newId, shouldIncreaseWeight, topOfRange } from '../../utils/workoutHelpers';
+import { formatKg, formatShortDate, getLastPerformance, getLastSessionFor, newId, shouldIncreaseWeight, topOfRange } from '../../utils/workoutHelpers';
 import { NumberField } from '../NumberField';
 import { ExerciseProgressSheet } from '../ExerciseProgressSheet';
 import { haptic } from '../../utils/platform';
@@ -382,7 +383,8 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
           </div>
         ) : (
           workout.exercises.map((exercise) => {
-            const last = getLastPerformance(pastSessions, exercise.exerciseId);
+            const lastSession = getLastSessionFor(pastSessions, exercise.exerciseId);
+            const last = lastSession ? lastSession.sets : null;
             const top = topOfRange(exercise.targetReps);
             const suggestIncrease = shouldIncreaseWeight(last, exercise.targetReps, exercise.sets.length);
             const doneCount = exercise.sets.filter(s => s.completed).length;
@@ -417,6 +419,28 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   </button>
                 </div>
 
+                {/* Cosa hai fatto l'ultima volta, serie per serie */}
+                {lastSession ? (
+                  <div className="mb-2.5 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <History className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Ultima volta · {formatShortDate(lastSession.date)}</span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                      {lastSession.sets.map((s, i) => (
+                        <div key={s.id + '_' + i} className="flex items-baseline gap-1.5 px-2 py-1.5 rounded-lg bg-slate-800/70">
+                          <span className="text-[11px] font-bold text-slate-400">{i + 1}ª serie</span>
+                          <span className="text-[13px] font-extrabold text-white font-mono">
+                            {s.weight > 0 ? `${formatKg(s.weight)} kg × ${s.reps}` : `${s.reps} rip.`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mb-2.5 text-[11px] text-slate-500">Prima volta: nessun allenamento precedente con questo esercizio.</div>
+                )}
+
                 {suggestIncrease && last && (
                   <div className="mb-2.5 flex items-start gap-2 p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-200">
                     <ArrowUp className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-px" />
@@ -430,7 +454,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                 {/* Intestazione tabella serie */}
                 <div className="grid grid-cols-12 gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 px-1">
                   <span className="col-span-1 text-center">#</span>
-                  <span className="col-span-3 text-center">Prec.</span>
+                  <span className="col-span-3 text-center">Ultima</span>
                   <span className="col-span-3 text-center">Kg</span>
                   <span className="col-span-3 text-center">Reps</span>
                   <span className="col-span-2 text-center">Fatto</span>
@@ -458,7 +482,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                         <button
                           disabled={!prev}
                           onClick={() => prev && handleCopyPrevious(exercise.id, set.id, prev)}
-                          className="col-span-3 h-10 rounded-lg flex items-center justify-center gap-0.5 text-[12px] font-mono text-slate-400 enabled:active:bg-slate-800 enabled:active:scale-95 transition"
+                          className="col-span-3 h-10 rounded-lg flex items-center justify-center gap-0.5 text-[12px] font-mono text-slate-300 enabled:active:bg-slate-800 enabled:active:scale-95 transition"
                           title={prev ? "Copia i valori dell'ultima volta" : undefined}
                         >
                           {prev ? (

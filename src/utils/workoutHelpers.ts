@@ -3,11 +3,16 @@ import { WorkoutSet, WorkoutSession } from '../types';
 // Le serie fatte l'ultima volta per un esercizio (gli allenamenti sono
 // salvati dal più recente al più vecchio).
 export function getLastPerformance(sessions: WorkoutSession[], exerciseId: string): WorkoutSet[] | null {
+  return getLastSessionFor(sessions, exerciseId)?.sets ?? null;
+}
+
+// Come sopra, con la data di quell'allenamento (per "Ultima volta · 28 nov")
+export function getLastSessionFor(sessions: WorkoutSession[], exerciseId: string): { date: string; sets: WorkoutSet[] } | null {
   for (const sess of sessions) {
     for (const ex of sess.exercises) {
       if (ex.exerciseId !== exerciseId) continue;
       const done = ex.sets.filter((s) => s.completed);
-      if (done.length > 0) return done;
+      if (done.length > 0) return { date: sess.date, sets: done };
     }
   }
   return null;

@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { localDateStr } from './utils/date';
+import { getLastPerformance, newId } from './utils/workoutHelpers';
+import { clearLocationHash, readRoutineFromLocationHash, SharedRoutinePayload } from './utils/share';
 import { Storage } from './utils/storage';
 import {
   DailyDietLog,
@@ -37,9 +40,22 @@ export default function App() {
   );
 
   // Nutrition state for currently selected date
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = localDateStr();
   const [currentDate, setCurrentDate] = useState<string>(todayStr);
   const [dietLog, setDietLog] = useState<DailyDietLog>(() => Storage.getDietLog(todayStr));
+
+  // Allenamento aperto a tutto schermo o ridotto (per guardare Dieta/Storico nel frattempo)
+  const [workoutOpen, setWorkoutOpen] = useState<boolean>(() => Storage.getActiveWorkout() !== null);
+
+  // Scheda ricevuta da un amico tramite link
+  useEffect(() => {
+    const shared = readRoutineFromLocationHash();
+    if (!shared) return;
+    clearLocationHash();
+    // Lascia disegnare la pagina prima della domanda
+    setTimeout(() => handleImportSharedRoutine(shared), 300);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync diet log when selected date changes
   useEffect(() => {
@@ -70,19 +86,25 @@ export default function App() {
       completed: false
     };
     setActiveWorkout(newSession);
+    setWorkoutOpen(true);
   };
 
   const handleStartRoutineWorkout = (routine: WorkoutRoutine) => {
     const initialExercises = routine.exercises.map((re) => {
       const exDef = exercisesLibrary.find((e) => e.id === re.exerciseId);
       const setsCount = re.targetSets || 3;
-      const sets = Array.from({ length: setsCount }, (_, i) => ({
-        id: 'set_' + Date.now() + '_' + i,
-        setNumber: i + 1,
-        weight: re.targetWeight || 20,
-        reps: parseInt(re.targetReps, 10) || 10,
-        completed: false
-      }));
+      // Si riparte dai pesi dell'ultima volta; se è la prima, da quelli della scheda
+      const last = getLastPerformance(sessions, re.exerciseId);
+      const sets = Array.from({ length: setsCount }, (_, i) => {
+        const prev = last ? last[Math.min(i, last.length - 1)] : null;
+        return {
+          id: newId('set') + '_' + i,
+          setNumber: i + 1,
+          weight: prev ? prev.weight : re.targetWeight ?? 20,
+          reps: prev ? prev.reps : parseInt(re.targetReps, 10) || 10,
+          completed: false
+        };
+      });
 
       return {
         id: 'we_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
@@ -105,6 +127,7 @@ export default function App() {
     };
 
     setActiveWorkout(newSession);
+    setWorkoutOpen(true);
   };
 
   const handleUpdateActiveWorkout = (updated: WorkoutSession) => {
@@ -115,12 +138,14 @@ export default function App() {
     const updatedSessions = Storage.addSession(completedWorkout);
     setSessions(updatedSessions);
     setActiveWorkout(null);
+    setWorkoutOpen(false);
     setCurrentTab('history');
   };
 
   const handleCancelActiveWorkout = () => {
     if (confirm('Vuoi davvero annullare e cancellare questo allenamento in corso?')) {
       setActiveWorkout(null);
+      setWorkoutOpen(false);
     }
   };
 
@@ -136,8 +161,10 @@ export default function App() {
   };
 
   const handleAddNewExercise = (name: string, category: MuscleCategory): ExerciseDefinition => {
+    const existing = exercisesLibrary.find(e => e.name.trim().toLowerCase() === name.trim().toLowerCase());
+    if (existing) return existing;
     const newEx: ExerciseDefinition = {
-      id: 'ex_' + Date.now(),
+      id: newId('ex'),
       name,
       category,
       defaultRestSeconds: 90
@@ -166,13 +193,34 @@ export default function App() {
 
   const handleAddWeightRecord = (weightKg: number) => {
     const updated = Storage.saveWeightRecord({
-      date: currentDate,
+      date: localDateStr(),
       weightKg
     });
     setWeightRecords(updated);
     // Also update profile current weight
     handleUpdateProfile({ ...profile, currentWeightKg: weightKg });
   };
+
+  // Import di una scheda condivisa (link o codice incollato)
+  function handleImportSharedRoutine(shared: SharedRoutinePayload): boolean {
+    const { routine, exercises } = shared;
+    if (!confirm(`Importare la scheda "${routine.name}" (${routine.exercises.length} esercizi)?`)) return false;
+
+    // Aggiunge alla libreria gli esercizi che mancano
+    let library = Storage.getExercises();
+    exercises.forEach((ex) => {
+      if (!library.some((e) => e.id === ex.id)) {
+        library = Storage.addExercise(ex);
+      }
+    });
+    setExercisesLibrary(library);
+
+    const imported: WorkoutRoutine = { ...routine, id: newId('routine') };
+    const updated = Storage.saveRoutine(imported);
+    setRoutines(updated);
+    setCurrentTab('workout');
+    return true;
+  }
 
   // Restore action
   const handleDataRestored = () => {
@@ -181,6 +229,7 @@ export default function App() {
     setRoutines(Storage.getRoutines());
     setSessions(Storage.getSessions());
     setActiveWorkout(Storage.getActiveWorkout());
+    setWorkoutOpen(false);
     setSavedFoods(Storage.getSavedFoods());
     setWeightRecords(Storage.getWeightRecords());
     setDietLog(Storage.getDietLog(currentDate));
@@ -201,9 +250,8 @@ export default function App() {
             completedSessions={sessions}
             onStartFreeWorkout={handleStartFreeWorkout}
             onStartRoutineWorkout={handleStartRoutineWorkout}
-            onResumeWorkout={() => {
-              // already active, will be shown via ActiveWorkoutModal
-            }}
+            onResumeWorkout={() => setWorkoutOpen(true)}
+            onImportSharedRoutine={handleImportSharedRoutine}
             onSaveRoutine={handleSaveRoutine}
             onDeleteRoutine={handleDeleteRoutine}
             onAddNewExercise={handleAddNewExercise}
@@ -242,10 +290,12 @@ export default function App() {
       </main>
 
       {/* Active Workout Modal (when user has an ongoing session) */}
-      {activeWorkout && currentTab === 'workout' && (
+      {activeWorkout && workoutOpen && (
         <ActiveWorkoutModal
           workout={activeWorkout}
           exercisesLibrary={exercisesLibrary}
+          pastSessions={sessions}
+          onMinimize={() => setWorkoutOpen(false)}
           soundEnabled={profile.soundEnabled}
           defaultRestSeconds={profile.defaultRestSeconds}
           onUpdateWorkout={handleUpdateActiveWorkout}
@@ -258,7 +308,11 @@ export default function App() {
       {/* Bottom Tab Navigation Bar */}
       <BottomNav
         currentTab={currentTab}
-        onChangeTab={setCurrentTab}
+        onChangeTab={(tab) => {
+          // Toccare "Palestra" con un allenamento ridotto lo riapre
+          if (tab === 'workout' && currentTab === 'workout' && activeWorkout) setWorkoutOpen(true);
+          setCurrentTab(tab);
+        }}
         hasActiveWorkout={activeWorkout !== null}
       />
     </div>

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { haptic } from '../../utils/platform';
 import { Play, Pause, X, Plus, Minus } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
 
@@ -13,44 +14,69 @@ export const RestTimerOverlay: React.FC<RestTimerOverlayProps> = ({
   soundEnabled,
   onClose,
 }) => {
-  const [timeLeft, setTimeLeft] = useState<number>(durationSeconds);
-  const [isRunning, setIsRunning] = useState<boolean>(true);
-  const total = durationSeconds;
+  // Si conta sull'ora di fine, non sui secondi passati: con lo schermo
+  // bloccato o l'app in secondo piano il telefono rallenta i timer e prima
+  // il recupero restava indietro.
+  const [endAt, setEndAt] = useState<number>(() => Date.now() + durationSeconds * 1000);
+  const [pausedLeft, setPausedLeft] = useState<number | null>(null);
+  const [total, setTotal] = useState<number>(durationSeconds);
+  const [now, setNow] = useState<number>(() => Date.now());
+  const lastBeep = useRef<number | null>(null);
+  const finished = useRef(false);
 
-  useEffect(() => {
-    setTimeLeft(durationSeconds);
-    setIsRunning(true);
-  }, [durationSeconds]);
+  const isRunning = pausedLeft === null;
+  const timeLeft = isRunning ? Math.max(0, Math.ceil((endAt - now) / 1000)) : pausedLeft;
 
   useEffect(() => {
     if (!isRunning) return;
-    if (timeLeft <= 0) {
-      if (soundEnabled) soundManager.playRestComplete();
+    const tick = () => setNow(Date.now());
+    const interval = setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [isRunning]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    if (timeLeft > 0) {
+      finished.current = false;
+      if (soundEnabled && timeLeft <= 3 && lastBeep.current !== timeLeft) {
+        lastBeep.current = timeLeft;
+        soundManager.playTick();
+      }
       return;
     }
-
-    const interval = setInterval(() => {
-      setTimeLeft(prev => {
-        const next = prev - 1;
-        if (soundEnabled && next <= 3 && next > 0) {
-          soundManager.playTick();
-        } else if (soundEnabled && next === 0) {
-          soundManager.playRestComplete();
-        }
-        return Math.max(0, next);
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [isRunning, timeLeft, soundEnabled]);
+    if (finished.current) return;
+    finished.current = true;
+    if (soundEnabled) soundManager.playRestComplete();
+    haptic([200, 100, 200]); // Android vibra, iPhone no (limite di Safari)
+  }, [timeLeft, isRunning, soundEnabled]);
 
   const addTime = (secs: number) => {
-    try {
-      if ('vibrate' in navigator) navigator.vibrate(8);
-    } catch {
-      // Ignore
+    haptic(8);
+    lastBeep.current = null;
+    if (isRunning) {
+      const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+      const next = Math.max(0, left + secs);
+      setEndAt(Date.now() + next * 1000);
+      if (next > total) setTotal(next);
+    } else {
+      setPausedLeft(Math.max(0, (pausedLeft ?? 0) + secs));
     }
-    setTimeLeft(prev => Math.max(0, prev + secs));
+    setNow(Date.now());
+  };
+
+  const togglePause = () => {
+    haptic(10);
+    if (isRunning) {
+      setPausedLeft(timeLeft);
+    } else {
+      setEndAt(Date.now() + (pausedLeft ?? 0) * 1000);
+      setPausedLeft(null);
+      setNow(Date.now());
+    }
   };
 
   const minutes = Math.floor(timeLeft / 60);
@@ -103,10 +129,7 @@ export const RestTimerOverlay: React.FC<RestTimerOverlayProps> = ({
           </button>
 
           <button
-            onClick={() => {
-              try { if ('vibrate' in navigator) navigator.vibrate(10); } catch {}
-              setIsRunning(!isRunning);
-            }}
+            onClick={togglePause}
             className="w-11 h-11 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center font-bold active:scale-90 transition shadow-lg shadow-emerald-500/25"
           >
             {isRunning ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current ml-0.5" />}

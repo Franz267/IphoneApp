@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2, Dumbbell } from 'lucide-react';
-import { ExerciseDefinition, WorkoutRoutine } from '../../types';
+import { X, Plus, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
+import { ExerciseDefinition, MuscleCategory, WorkoutRoutine } from '../../types';
+import { ExercisePicker } from './ExercisePicker';
 
 interface RoutineManagerModalProps {
   routineToEdit?: WorkoutRoutine | null;
   exercisesLibrary: ExerciseDefinition[];
+  onAddNewExercise: (name: string, category: MuscleCategory) => ExerciseDefinition;
   onSave: (routine: WorkoutRoutine) => void;
   onClose: () => void;
 }
@@ -12,6 +14,7 @@ interface RoutineManagerModalProps {
 export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
   routineToEdit,
   exercisesLibrary,
+  onAddNewExercise,
   onSave,
   onClose
 }) => {
@@ -26,13 +29,21 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
   const handleAddExercise = (exerciseId: string) => {
     setSelectedExercises([
       ...selectedExercises,
-      { exerciseId, targetSets: 3, targetReps: '10', targetWeight: 20 }
+      { exerciseId, targetSets: 3, targetReps: '10' }
     ]);
     setPickerOpen(false);
   };
 
   const handleRemoveExercise = (index: number) => {
     setSelectedExercises(selectedExercises.filter((_, i) => i !== index));
+  };
+
+  const handleMove = (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= selectedExercises.length) return;
+    const copy = [...selectedExercises];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    setSelectedExercises(copy);
   };
 
   const handleUpdateExercise = (
@@ -48,6 +59,10 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
   const handleSave = () => {
     if (!name.trim()) {
       alert('Inserisci un nome per la scheda (es. Push Day)');
+      return;
+    }
+    if (selectedExercises.length === 0) {
+      alert('Aggiungi almeno un esercizio alla scheda.');
       return;
     }
     const routine: WorkoutRoutine = {
@@ -125,6 +140,15 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
             </div>
 
             <div className="space-y-2">
+              {selectedExercises.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="w-full p-4 rounded-2xl border border-dashed border-slate-700 text-xs text-slate-400 active:scale-[0.98]"
+                >
+                  Nessun esercizio: tocca qui per aggiungerne (puoi anche crearne di nuovi)
+                </button>
+              )}
               {selectedExercises.map((item, idx) => {
                 const exDef = exercisesLibrary.find((e) => e.id === item.exerciseId);
                 return (
@@ -136,7 +160,7 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
                       <div className="font-bold text-sm text-white truncate">
                         {exDef ? exDef.name : item.exerciseId}
                       </div>
-                      <div className="flex items-center gap-2 mt-1 text-xs text-slate-400">
+                      <div className="flex items-center gap-2 mt-1 text-xs text-slate-400 flex-wrap">
                         <label className="flex items-center gap-1">
                           <span>Set:</span>
                           <input
@@ -165,7 +189,47 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
                             className="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-center text-white text-[16px]"
                           />
                         </label>
+                        <label className="flex items-center gap-1">
+                          <span>Kg:</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min="0"
+                            placeholder="—"
+                            value={item.targetWeight ?? ''}
+                            onChange={(e) =>
+                              handleUpdateExercise(
+                                idx,
+                                'targetWeight',
+                                e.target.value === '' ? undefined : parseFloat(e.target.value)
+                              )
+                            }
+                            className="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-center text-white text-[16px]"
+                          />
+                        </label>
                       </div>
+                    </div>
+
+                    <div className="flex flex-col">
+                      <button
+                        type="button"
+                        onClick={() => handleMove(idx, -1)}
+                        disabled={idx === 0}
+                        className="p-1 text-slate-500 disabled:opacity-20 active:scale-90"
+                        title="Sposta su"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMove(idx, 1)}
+                        disabled={idx === selectedExercises.length - 1}
+                        className="p-1 text-slate-500 disabled:opacity-20 active:scale-90"
+                        title="Sposta giù"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
                     </div>
 
                     <button
@@ -198,35 +262,17 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
           </button>
         </div>
 
-        {/* Quick Exercise Picker Sub-modal */}
-        {pickerOpen && (
-          <div className="absolute inset-0 bg-slate-900 z-10 flex flex-col p-4 rounded-t-[28px]">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h4 className="font-extrabold text-sm text-white">Seleziona Esercizio</h4>
-              <button
-                onClick={() => setPickerOpen(false)}
-                className="w-7 h-7 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto ios-scroll py-3 space-y-1.5">
-              {exercisesLibrary.map((ex) => (
-                <button
-                  key={ex.id}
-                  onClick={() => handleAddExercise(ex.id)}
-                  className="w-full text-left p-3 rounded-2xl hover:bg-slate-800 flex items-center justify-between text-xs text-white border border-transparent hover:border-slate-700 active:scale-[0.98]"
-                >
-                  <span className="font-bold">{ex.name}</span>
-                  <span className="text-[10px] uppercase font-bold text-emerald-400">
-                    {ex.category}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
+
+      {pickerOpen && (
+        <ExercisePicker
+          title="Aggiungi alla scheda"
+          exercisesLibrary={exercisesLibrary}
+          onCreate={onAddNewExercise}
+          onSelect={(ex) => handleAddExercise(ex.id)}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 };

@@ -10,7 +10,7 @@
 html, body {
   background-color: #020617;
   color: #f8fafc;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, Roboto, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overscroll-behavior-y: none;
@@ -27,6 +27,17 @@ input, select, textarea {
   font-size: 16px !important;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Spazio sotto la barra di stato.
+   Android: la barra di stato non copre l'app, basta l'area sicura (spesso 0) più un filo.
+   iPhone (classe "ios" messa da main.tsx): almeno 50px, come prima, per notch e Dynamic Island. */
+.status-bar-spacer {
+  height: max(env(safe-area-inset-top, 0px), 8px);
+}
+html.ios .status-bar-spacer {
+  height: max(env(safe-area-inset-top, 0px), 50px);
+  min-height: 50px;
 }
 
 /* iOS Safe Area Padding Helpers */
@@ -67,6 +78,9 @@ input, select, textarea {
 }
 
 .ios-bottom-nav-safe {
+  padding-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 8px), 12px);
+}
+html.ios .ios-bottom-nav-safe {
   padding-bottom: 24px;
   padding-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 8px), 24px);
 }

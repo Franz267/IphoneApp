@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { localDateStr, shiftLocalDate } from '../../utils/date';
 import {
   ChevronLeft,
   ChevronRight,
@@ -43,15 +44,10 @@ export const DietTab: React.FC<DietTabProps> = ({
 
   const shiftDate = (days: number) => {
     triggerHaptic(8);
-    const current = new Date(currentDate);
-    current.setDate(current.getDate() + days);
-    const yyyy = current.getFullYear();
-    const mm = String(current.getMonth() + 1).padStart(2, '0');
-    const dd = String(current.getDate()).padStart(2, '0');
-    onDateChange(`${yyyy}-${mm}-${dd}`);
+    onDateChange(shiftLocalDate(currentDate, days));
   };
 
-  const isToday = currentDate === new Date().toISOString().split('T')[0];
+  const isToday = currentDate === localDateStr();
 
   const formatDateDisplay = (dateStr: string) => {
     const parts = dateStr.split('-');
@@ -148,7 +144,7 @@ export const DietTab: React.FC<DietTabProps> = ({
           </div>
           {!isToday && (
             <button
-              onClick={() => { triggerHaptic(8); onDateChange(new Date().toISOString().split('T')[0]); }}
+              onClick={() => { triggerHaptic(8); onDateChange(localDateStr()); }}
               className="text-[11px] font-bold text-emerald-400 hover:underline"
             >
               Torna a Oggi

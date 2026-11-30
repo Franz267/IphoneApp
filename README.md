@@ -1,6 +1,6 @@
 # FitPulse - Web App PWA 100% Offline (Palestra & Dieta)
 
-FitPulse è una **Progressive Web App (PWA)** mobile-first, creata appositamente per essere installata su **iPhone** (e Android) tramite Safari senza passare per l'App Store e senza alcun costo per Apple Developer.
+FitPulse è una **Progressive Web App (PWA)** mobile-first, installabile su **iPhone** (Safari) e su **Android** (Chrome) senza passare per App Store o Play Store e senza alcun costo per Apple Developer.
 
 ---
 
@@ -37,6 +37,26 @@ FitPulse è una **Progressive Web App (PWA)** mobile-first, creata appositamente
 - **Ripristina Backup JSON**: carica il file su qualsiasi telefono o computer per trasferire tutti i tuoi progressi.
 
 ---
+
+## 🔗 Link dell'app
+
+**https://franz267.github.io/IphoneApp/**
+
+Ognuno ha i suoi dati: restano solo sul telefono di chi la usa, nessuno vede quelli degli altri.
+
+## 🤖 Come Installare su Android (Chrome)
+
+1. Apri il link qui sopra con **Chrome**.
+2. Se compare il banner **"Installa app"**, toccalo. Altrimenti tocca i **tre puntini ⋮** in alto a destra → **"Installa app"** (su alcuni telefoni si chiama **"Aggiungi a schermata Home"**).
+3. Conferma con **"Installa"**: l'icona di FitPulse compare tra le app e si apre a schermo intero, anche offline.
+
+In alternativa: nell'app, scheda **Profilo** → pulsante **"Installa app"**.
+
+## 🤝 Passare una scheda a un amico
+
+- Nella card della scheda tocca l'icona **Condividi** (i tre pallini collegati) e mandagli il link su WhatsApp.
+- Lui lo apre e conferma: la scheda e i suoi esercizi gli finiscono nell'app.
+- Se il link si apre nel browser invece che nell'app (succede sull'iPhone), copialo e incollalo in app con **Importa**, accanto a "Le Tue Schede".
 
 ## 📲 Come Installare su iPhone (Safari)
 

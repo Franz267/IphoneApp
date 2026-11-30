@@ -11,7 +11,8 @@ import {
   ShieldCheck,
   ChevronDown,
   ChevronUp,
-  AlertCircle
+  Share2,
+  Download
 } from 'lucide-react';
 import {
   ExerciseDefinition,
@@ -21,6 +22,8 @@ import {
 } from '../../types';
 import { WORKOUT_GUIDELINES } from '../../utils/defaults';
 import { RoutineManagerModal } from './RoutineManagerModal';
+import { buildRoutineShareLink, parseRoutineShare, SharedRoutinePayload, shareLink } from '../../utils/share';
+import { haptic } from '../../utils/platform';
 
 interface WorkoutTabProps {
   activeWorkout: WorkoutSession | null;
@@ -34,6 +37,7 @@ interface WorkoutTabProps {
   onDeleteRoutine: (id: string) => void;
   onAddNewExercise: (name: string, category: MuscleCategory) => ExerciseDefinition;
   onViewHistory: () => void;
+  onImportSharedRoutine: (shared: SharedRoutinePayload) => boolean;
 }
 
 export const WorkoutTab: React.FC<WorkoutTabProps> = ({
@@ -46,15 +50,42 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   onResumeWorkout,
   onSaveRoutine,
   onDeleteRoutine,
-  onViewHistory
+  onAddNewExercise,
+  onViewHistory,
+  onImportSharedRoutine
 }) => {
   const [editingRoutine, setEditingRoutine] = useState<WorkoutRoutine | null | 'new'>(null);
   const [showGuidelines, setShowGuidelines] = useState<boolean>(false);
 
-  const triggerHaptic = (ms = 10) => {
-    try {
-      if ('vibrate' in navigator) navigator.vibrate(ms);
-    } catch {}
+  const triggerHaptic = (ms = 10) => haptic(ms);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+
+  // Le regole del PDF valgono solo per la scheda del crociato
+  const hasPdfPlan = routines.some((r) => r.id.startsWith('routine_day'));
+
+  const handleShareRoutine = async (routine: WorkoutRoutine) => {
+    triggerHaptic(10);
+    const url = buildRoutineShareLink(routine, exercisesLibrary);
+    const res = await shareLink(
+      `Scheda ${routine.name}`,
+      `Ti passo la mia scheda "${routine.name}" per FitPulse: apri il link per importarla.`,
+      url
+    );
+    if (res === 'copied') setShareNotice('Link copiato: incollalo in chat al tuo amico.');
+    else if (res === 'failed') setShareNotice('Non sono riuscito a condividere il link.');
+    if (res !== 'shared') setTimeout(() => setShareNotice(null), 3500);
+  };
+
+  const handleImportFromText = () => {
+    triggerHaptic(8);
+    const text = prompt('Incolla qui il link della scheda che ti hanno mandato:');
+    if (!text) return;
+    const shared = parseRoutineShare(text);
+    if (!shared) {
+      alert('Il link non sembra una scheda FitPulse valida.');
+      return;
+    }
+    onImportSharedRoutine(shared);
   };
 
   const totalWorkouts = completedSessions.length;
@@ -87,6 +118,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
       )}
 
       {/* Program Guidelines Card (Tutela Crociato & Progressione PDF) */}
+      {hasPdfPlan && (
       <div className="ios-glass-card rounded-2xl p-4 shadow-lg border border-emerald-500/30">
         <div
           onClick={() => { triggerHaptic(8); setShowGuidelines(!showGuidelines); }}
@@ -123,6 +155,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Hero Quick Action */}
       <div className="flex gap-3">
@@ -148,16 +181,39 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         <div className="flex items-center justify-between mb-3 px-1">
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-emerald-400" />
-            <h3 className="font-extrabold text-[17px] text-white tracking-tight">Le Tue Schede</h3>
+            <h3 className="font-extrabold text-[17px] text-white tracking-tight whitespace-nowrap">Le Tue Schede</h3>
           </div>
-          <button
-            onClick={() => { triggerHaptic(8); setEditingRoutine('new'); }}
-            className="flex items-center gap-1 text-xs font-bold text-emerald-400 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 active:scale-90 transition"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Nuova Scheda</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleImportFromText}
+              className="flex items-center gap-1 text-xs font-bold text-slate-300 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 active:scale-90 transition"
+              title="Importa una scheda ricevuta"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Importa</span>
+            </button>
+            <button
+              onClick={() => { triggerHaptic(8); setEditingRoutine('new'); }}
+              className="flex items-center gap-1 text-xs font-bold text-emerald-400 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 active:scale-90 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="whitespace-nowrap">Nuova</span>
+            </button>
+          </div>
         </div>
+
+        {shareNotice && (
+          <div className="mb-2.5 p-3 bg-slate-800/80 border border-slate-700 rounded-xl text-xs text-emerald-400 font-semibold">
+            {shareNotice}
+          </div>
+        )}
+
+        {routines.length === 0 && (
+          <div className="p-5 rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 text-center text-xs text-slate-400">
+            Nessuna scheda. Tocca <strong className="text-emerald-400">Nuova Scheda</strong> per creare la tua,
+            oppure <strong className="text-slate-200">Importa</strong> per usare quella di un amico.
+          </div>
+        )}
 
         <div className="space-y-2.5">
           {routines.map((routine) => (
@@ -165,22 +221,25 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
               key={routine.id}
               className="ios-glass-card rounded-2xl p-4 shadow-lg transition"
             >
-              <div className="flex items-start justify-between">
-                <div className="flex-1 pr-2">
-                  <h4 className="font-extrabold text-[16px] text-white tracking-tight">{routine.name}</h4>
-                  {routine.description && (
-                    <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
-                      {routine.description}
-                    </p>
-                  )}
-                  <div className="flex items-center gap-2 mt-2 text-[11px] text-slate-400">
-                    <span className="px-2.5 py-0.5 rounded-md bg-slate-800/80 text-emerald-400 font-bold">
-                      {routine.exercises.length} esercizi
-                    </span>
-                  </div>
-                </div>
+              <h4 className="font-extrabold text-[16px] text-white tracking-tight">{routine.name}</h4>
+              {routine.description && (
+                <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
+                  {routine.description}
+                </p>
+              )}
+              <div className="flex items-center justify-between mt-3">
+                <span className="px-2.5 py-0.5 rounded-md bg-slate-800/80 text-emerald-400 font-bold text-[11px]">
+                  {routine.exercises.length} esercizi
+                </span>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-0.5">
+                  <button
+                    onClick={() => handleShareRoutine(routine)}
+                    className="p-2 text-slate-400 hover:text-white rounded-xl active:scale-90 transition"
+                    title="Condividi con un amico"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
                   <button
                     onClick={() => { triggerHaptic(8); setEditingRoutine(routine); }}
                     className="p-2 text-slate-400 hover:text-white rounded-xl active:scale-90 transition"
@@ -267,6 +326,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         <RoutineManagerModal
           routineToEdit={editingRoutine === 'new' ? null : editingRoutine}
           exercisesLibrary={exercisesLibrary}
+          onAddNewExercise={onAddNewExercise}
           onSave={onSaveRoutine}
           onClose={() => setEditingRoutine(null)}
         />

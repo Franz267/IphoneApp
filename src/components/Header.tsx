@@ -9,14 +9,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ activeTab, hasActiveWorkout }) => {
   return (
     <header className="sticky top-0 z-30 ios-glass border-b border-slate-800/80 shadow-xl transition-all">
-      {/* Physical iOS Status Bar Spacer: guarantees zero overlap with clock, battery, or Dynamic Island */}
-      <div
-        className="w-full select-none pointer-events-none"
-        style={{
-          height: 'max(env(safe-area-inset-top, 0px), 50px)',
-          minHeight: '50px'
-        }}
-      />
+      {/* Spazio per la barra di stato: su iPhone evita orologio, batteria e Dynamic Island */}
+      <div className="status-bar-spacer w-full select-none pointer-events-none" />
 
       <div className="px-4 pb-3 pt-1 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -42,7 +36,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, hasActiveWorkout }) =
           )}
           <div
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-800 text-[11px] font-semibold text-slate-300"
-            title="Tutti i dati sono salvati solo sul tuo iPhone"
+            title="Tutti i dati sono salvati solo sul tuo telefono"
           >
             <WifiOff className="w-3 h-3 text-emerald-400" />
             <span>100% Offline</span>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   Upload,
@@ -13,6 +13,24 @@ import {
 } from 'lucide-react';
 import { FullAppDataBackup, UserProfile } from '../../types';
 import { Storage } from '../../utils/storage';
+import {
+  canPromptInstall,
+  haptic,
+  isAndroid,
+  isIOS,
+  isStandalone,
+  onInstallPromptChange,
+  promptInstall
+} from '../../utils/platform';
+
+const Step: React.FC<{ n: number; children: React.ReactNode }> = ({ n, children }) => (
+  <li className="flex items-start gap-2">
+    <span className="w-5 h-5 rounded-full bg-slate-800 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px] mt-px">
+      {n}
+    </span>
+    <span>{children}</span>
+  </li>
+);
 
 interface SettingsTabProps {
   profile: UserProfile;
@@ -29,11 +47,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [installable, setInstallable] = useState<boolean>(canPromptInstall());
+  const installed = isStandalone();
 
-  const triggerHaptic = (ms = 10) => {
-    try {
-      if ('vibrate' in navigator) navigator.vibrate(ms);
-    } catch {}
+  useEffect(() => onInstallPromptChange(() => setInstallable(canPromptInstall())), []);
+
+  const triggerHaptic = (ms = 10) => haptic(ms);
+
+  const handleInstall = async () => {
+    triggerHaptic(15);
+    await promptInstall();
   };
 
   const handleForceUpdateApp = async () => {
@@ -66,14 +89,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setTimeout(() => setSaveSuccess(false), 2500);
   };
 
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
     triggerHaptic(12);
-    Storage.exportBackupToFile();
+    try {
+      await Storage.exportBackupToFile();
+    } catch {
+      setImportStatus('Esportazione non riuscita, riprova.');
+    }
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Svuota la scelta, così si può ricaricare lo stesso file
+    e.target.value = '';
     if (!file) return;
+    if (!confirm('Il backup sostituirà i dati attuali di questo telefono. Continuare?')) return;
 
     triggerHaptic(15);
     const reader = new FileReader();
@@ -83,6 +113,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         const ok = Storage.restoreBackup(json);
         if (ok) {
           setImportStatus('Backup ripristinato con successo! 🚀');
+          setFormData(Storage.getProfile());
           onDataRestored();
         } else {
           setImportStatus('Errore: formato file non valido.');
@@ -108,46 +139,57 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-4 pb-32">
-      {/* Installation Guide Banner for iOS */}
+      {/* Installazione: istruzioni per il telefono che sta aprendo la pagina */}
       <div className="ios-glass-card rounded-3xl p-5 shadow-xl relative overflow-hidden">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
             <Smartphone className="w-5 h-5" />
           </div>
-          <div>
-            <h3 className="font-extrabold text-[16px] text-white tracking-tight">
-              Come installare su iPhone (PWA)
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Si avvia come un'app nativa senza App Store e funziona al 100% offline.
-            </p>
-
-            <ol className="mt-3 space-y-2 text-xs text-slate-300">
-              <li className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-slate-800 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                  1
-                </span>
-                <span>Apri la pagina web con <strong>Safari</strong></span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-slate-800 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                  2
-                </span>
-                <span>Tocca il tasto di condivisione (quadrato con freccia in su)</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-slate-800 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                  3
-                </span>
-                <span>Scorri e tocca <strong>"Aggiungi alla schermata Home"</strong></span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-slate-800 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                  4
-                </span>
-                <span>Tocca <strong>"Aggiungi"</strong> in alto a destra. Fatto! 🎉</span>
-              </li>
-            </ol>
+          <div className="flex-1 min-w-0">
+            {installed ? (
+              <>
+                <h3 className="font-extrabold text-[16px] text-white tracking-tight">App installata ✓</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  La apri dall'icona FitPulse e funziona anche senza internet.
+                </p>
+              </>
+            ) : isIOS ? (
+              <>
+                <h3 className="font-extrabold text-[16px] text-white tracking-tight">Installa su iPhone</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Si apre come un'app vera, senza App Store, e funziona offline.
+                </p>
+                <ol className="mt-3 space-y-2 text-xs text-slate-300">
+                  <Step n={1}>Apri questa pagina con <strong>Safari</strong></Step>
+                  <Step n={2}>Tocca il tasto di condivisione (quadrato con freccia in su)</Step>
+                  <Step n={3}>Scorri e tocca <strong>"Aggiungi alla schermata Home"</strong></Step>
+                  <Step n={4}>Tocca <strong>"Aggiungi"</strong> in alto a destra. Fatto! 🎉</Step>
+                </ol>
+              </>
+            ) : (
+              <>
+                <h3 className="font-extrabold text-[16px] text-white tracking-tight">
+                  {isAndroid ? 'Installa su Android' : 'Installa sul telefono'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Si apre come un'app vera, senza Play Store, e funziona offline.
+                </p>
+                {installable && (
+                  <button
+                    onClick={handleInstall}
+                    className="mt-3 w-full py-3 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+                  >
+                    Installa app
+                  </button>
+                )}
+                <ol className="mt-3 space-y-2 text-xs text-slate-300">
+                  <Step n={1}>Apri questa pagina con <strong>Chrome</strong></Step>
+                  <Step n={2}>Tocca i <strong>tre puntini ⋮</strong> in alto a destra</Step>
+                  <Step n={3}>Tocca <strong>"Installa app"</strong> (o "Aggiungi a schermata Home")</Step>
+                  <Step n={4}>Conferma con <strong>"Installa"</strong>. Fatto! 🎉</Step>
+                </ol>
+              </>
+            )}
 
             <button
               onClick={handleForceUpdateApp}
@@ -320,8 +362,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <h3 className="font-extrabold text-[16px] text-white tracking-tight">Dati & Backup</h3>
         </div>
         <p className="text-xs text-slate-400">
-          I tuoi dati risiedono solo sul tuo iPhone. Puoi esportare un file di
-          backup in qualsiasi momento.
+          I tuoi dati restano solo su questo telefono. Esporta ogni tanto un backup
+          (salvalo su Drive o mandatelo su WhatsApp): serve per cambiare telefono o
+          se cancelli i dati del browser.
         </p>
 
         {importStatus && (
@@ -344,7 +387,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span className="text-xs font-bold text-white">Ripristina Backup</span>
             <input
               type="file"
-              accept=".json"
+              accept=".json,application/json,text/plain,application/octet-stream"
               onChange={handleImportFile}
               className="hidden"
             />

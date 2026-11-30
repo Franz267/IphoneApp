@@ -1,14 +1,20 @@
 {
+  "id": "./",
+  "lang": "it",
   "name": "FitPulse - Palestra & Dieta Offline",
   "short_name": "FitPulse",
-  "description": "Traccia i tuoi allenamenti in palestra e cosa mangi, 100% offline su iPhone e Android",
+  "description": "Traccia i tuoi allenamenti in palestra e cosa mangi, offline su iPhone e Android",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#020617",
   "theme_color": "#020617",
-  "categories": ["fitness", "health", "lifestyle"],
+  "categories": [
+    "fitness",
+    "health",
+    "lifestyle"
+  ],
   "icons": [
     {
       "src": "./icon-192.png",

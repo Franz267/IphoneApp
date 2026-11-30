@@ -14,6 +14,8 @@ import {
   WorkoutRoutine,
   WorkoutSession
 } from '../types';
+import { localDateStr } from './date';
+import { shareOrDownloadFile } from './share';
 
 const STORAGE_KEYS = {
   PROFILE: 'fitpulse_profile',
@@ -23,7 +25,10 @@ const STORAGE_KEYS = {
   ACTIVE_WORKOUT: 'fitpulse_active_workout',
   DIET_PREFIX: 'fitpulse_diet_',
   SAVED_FOODS: 'fitpulse_saved_foods',
-  WEIGHT_RECORDS: 'fitpulse_weight_records'
+  WEIGHT_RECORDS: 'fitpulse_weight_records',
+  // Segna che le schede iniziali sono già state proposte una volta:
+  // prima, se ne cancellavi una, al riavvio tornavano tutte.
+  ROUTINES_SEEDED: 'fitpulse_routines_seeded_v2'
 };
 
 // Safe JSON parser
@@ -79,13 +84,17 @@ export const Storage = {
   // --- ROUTINES ---
   getRoutines(): WorkoutRoutine[] {
     const saved = safeGet<WorkoutRoutine[]>(STORAGE_KEYS.ROUTINES, DEFAULT_ROUTINES);
-    const hasNewPdfRoutines = saved.some(r => r.id === 'routine_day1_upper');
-    if (!hasNewPdfRoutines) {
-      // Prepend the new 3-day PDF routines at the very top!
+    if (localStorage.getItem(STORAGE_KEYS.ROUTINES_SEEDED)) return saved;
+
+    localStorage.setItem(STORAGE_KEYS.ROUTINES_SEEDED, '1');
+    const hasPdfRoutines = saved.some(r => r.id === 'routine_day1_upper');
+    if (!hasPdfRoutines) {
+      // Le 3 schede del PDF in cima, una volta sola
       const merged = [...DEFAULT_ROUTINES, ...saved.filter(r => !DEFAULT_ROUTINES.some(d => d.id === r.id))];
       this.saveRoutines(merged);
       return merged;
     }
+    this.saveRoutines(saved);
     return saved;
   },
   saveRoutines(routines: WorkoutRoutine[]): void {
@@ -156,7 +165,8 @@ export const Storage = {
       const key = localStorage.key(i);
       if (key && key.startsWith(STORAGE_KEYS.DIET_PREFIX)) {
         const date = key.replace(STORAGE_KEYS.DIET_PREFIX, '');
-        logs[date] = safeGet(key, null as any);
+        const log = safeGet<DailyDietLog | null>(key, null);
+        if (log) logs[date] = log;
       }
     }
     return logs;
@@ -212,7 +222,10 @@ export const Storage = {
     try {
       if (!backup || !backup.version) return false;
       if (backup.profile) this.saveProfile(backup.profile);
-      if (backup.routines) this.saveRoutines(backup.routines);
+      if (backup.routines) {
+        this.saveRoutines(backup.routines);
+        localStorage.setItem(STORAGE_KEYS.ROUTINES_SEEDED, '1');
+      }
       if (backup.exercises) this.saveExercises(backup.exercises);
       if (backup.workoutSessions) this.saveSessions(backup.workoutSessions);
       if (backup.activeWorkout !== undefined) this.saveActiveWorkout(backup.activeWorkout);
@@ -231,20 +244,11 @@ export const Storage = {
     }
   },
 
-  exportBackupToFile(): void {
+  async exportBackupToFile(): Promise<void> {
     const backup = this.createBackup();
     const jsonStr = JSON.stringify(backup, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const dateStr = new Date().toISOString().split('T')[0];
-    
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fitpulse-backup-${dateStr}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const fileName = `fitpulse-backup-${localDateStr()}.json`;
+    await shareOrDownloadFile(fileName, jsonStr);
   },
 
   resetAllData(): void {

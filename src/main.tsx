@@ -2,6 +2,12 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { initInstallPrompt, isIOS, isAndroid } from './utils/platform';
+
+// Classi per i ritocchi grafici specifici del telefono
+if (isIOS) document.documentElement.classList.add('ios');
+if (isAndroid) document.documentElement.classList.add('android');
+initInstallPrompt();
 
 ReactDOM.createRoot(document.getElementById('app')!).render(
   <React.StrictMode>

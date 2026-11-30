@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { localDateStr } from './utils/date';
 import { getLastPerformance, newId } from './utils/workoutHelpers';
 import { clearLocationHash, readRoutineFromLocationHash, SharedRoutinePayload } from './utils/share';
-import { Storage } from './utils/storage';
+import { isFranzRoutineId, PhoneOwner, Storage } from './utils/storage';
 import {
   DailyDietLog,
   ExerciseDefinition,
@@ -20,6 +20,7 @@ import { ActiveWorkoutModal } from './components/WorkoutTab/ActiveWorkoutModal';
 import { DietTab } from './components/DietTab/DietTab';
 import { HistoryTab } from './components/HistoryTab/HistoryTab';
 import { SettingsTab } from './components/SettingsTab/SettingsTab';
+import { OwnerSheet } from './components/OwnerSheet';
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('workout');
@@ -38,6 +39,16 @@ export default function App() {
   const [weightRecords, setWeightRecords] = useState<WeightRecord[]>(() =>
     Storage.getWeightRecords()
   );
+
+  // Di chi è il telefono: chi non è Franz non deve trovarsi le sue schede
+  const [owner, setOwner] = useState<PhoneOwner | null>(() => Storage.getOwner());
+  const [ownerLater, setOwnerLater] = useState(false);
+  const askOwner = !owner && !ownerLater && routines.some(r => isFranzRoutineId(r.id));
+  const handleChooseOwner = (choice: PhoneOwner) => {
+    Storage.setOwner(choice);
+    setOwner(choice);
+    if (choice === 'altro') setRoutines(Storage.removeFranzRoutines());
+  };
 
   // Nutrition state for currently selected date
   const todayStr = localDateStr();
@@ -269,6 +280,7 @@ export default function App() {
   const handleDeleteExerciseDef = (id: string) => {
     const lib = exercisesLibrary.filter(e => e.id !== id);
     Storage.saveExercises(lib);
+    Storage.markExerciseRemoved(id);
     setExercisesLibrary(lib);
     // Toglie l'esercizio dalle schede; lo storico resta com'è
     const rts = routines.map(r => ({ ...r, exercises: r.exercises.filter(re => re.exerciseId !== id) }));
@@ -415,6 +427,10 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {askOwner && !(activeWorkout && workoutOpen) && (
+        <OwnerSheet onChoose={handleChooseOwner} onLater={() => setOwnerLater(true)} />
       )}
 
       {/* Bottom Tab Navigation Bar */}

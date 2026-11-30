@@ -28,8 +28,17 @@ const STORAGE_KEYS = {
   WEIGHT_RECORDS: 'fitpulse_weight_records',
   // Segna che le schede iniziali sono già state proposte una volta:
   // prima, se ne cancellavi una, al riavvio tornavano tutte.
-  ROUTINES_SEEDED: 'fitpulse_routines_seeded_v2'
+  ROUTINES_SEEDED: 'fitpulse_routines_seeded_v2',
+  // Di chi è il telefono: 'franz' tiene le schede del crociato, 'altro' le toglie
+  OWNER: 'fitpulse_owner',
+  // Esercizi iniziali cancellati apposta: non vanno rimessi al riavvio
+  EXERCISES_REMOVED: 'fitpulse_exercises_removed'
 };
+
+export type PhoneOwner = 'franz' | 'altro';
+
+// Le 3 schede "Tutela Crociato" sono di Franz
+export const isFranzRoutineId = (id: string) => id.startsWith('routine_day');
 
 // Safe JSON parser
 function safeGet<T>(key: string, fallback: T): T {
@@ -63,7 +72,8 @@ export const Storage = {
   getExercises(): ExerciseDefinition[] {
     const saved = safeGet<ExerciseDefinition[]>(STORAGE_KEYS.EXERCISES, DEFAULT_EXERCISES);
     const existingIds = new Set(saved.map(e => e.id));
-    const missing = DEFAULT_EXERCISES.filter(e => !existingIds.has(e.id));
+    const removed = new Set(safeGet<string[]>(STORAGE_KEYS.EXERCISES_REMOVED, []));
+    const missing = DEFAULT_EXERCISES.filter(e => !existingIds.has(e.id) && !removed.has(e.id));
     if (missing.length > 0) {
       const merged = [...missing, ...saved];
       this.saveExercises(merged);
@@ -73,6 +83,11 @@ export const Storage = {
   },
   saveExercises(exercises: ExerciseDefinition[]): void {
     safeSet(STORAGE_KEYS.EXERCISES, exercises);
+  },
+  markExerciseRemoved(id: string): void {
+    if (!DEFAULT_EXERCISES.some(e => e.id === id)) return;
+    const removed = safeGet<string[]>(STORAGE_KEYS.EXERCISES_REMOVED, []);
+    if (!removed.includes(id)) safeSet(STORAGE_KEYS.EXERCISES_REMOVED, [...removed, id]);
   },
   addExercise(exercise: ExerciseDefinition): ExerciseDefinition[] {
     const all = this.getExercises();
@@ -111,6 +126,21 @@ export const Storage = {
     const all = this.getRoutines().filter(r => r.id !== id);
     this.saveRoutines(all);
     return all;
+  },
+
+  // --- DI CHI È IL TELEFONO ---
+  getOwner(): PhoneOwner | null {
+    const v = localStorage.getItem(STORAGE_KEYS.OWNER);
+    return v === 'franz' || v === 'altro' ? v : null;
+  },
+  setOwner(owner: PhoneOwner): void {
+    localStorage.setItem(STORAGE_KEYS.OWNER, owner);
+  },
+  // Toglie solo le schede di Franz: schede, esercizi e storico dell'utente restano
+  removeFranzRoutines(): WorkoutRoutine[] {
+    const kept = this.getRoutines().filter(r => !isFranzRoutineId(r.id));
+    this.saveRoutines(kept);
+    return kept;
   },
 
   // --- ACTIVE WORKOUT ---

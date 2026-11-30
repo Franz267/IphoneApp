@@ -1,19 +1,25 @@
-import React, { useState } from 'react';
-import { localDateStr, shiftLocalDate } from '../../utils/date';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { localDateStr, parseLocalDate, shiftLocalDate } from '../../utils/date';
+import { haptic } from '../../utils/platform';
+import { Storage } from '../../utils/storage';
 import {
+  Apple,
   ChevronLeft,
   ChevronRight,
-  Plus,
-  Trash2,
-  Utensils,
   Coffee,
-  Salad,
-  Apple,
+  Copy,
   Droplets,
-  Flame
+  Minus,
+  Plus,
+  Salad,
+  Trash2,
+  Utensils
 } from 'lucide-react';
 import { DailyDietLog, FoodItem, MealType, SavedFood, UserProfile } from '../../types';
 import { AddFoodModal } from './AddFoodModal';
+import { FoodEditSheet } from './FoodEditSheet';
+import { MacroInline } from './PortionEditor';
+import { MEAL_LABELS, MEAL_ORDER, fmt, newFoodId, normalizeText, sumValues } from './dietUtils';
 
 interface DietTabProps {
   currentDate: string; // YYYY-MM-DD
@@ -23,7 +29,28 @@ interface DietTabProps {
   onDateChange: (date: string) => void;
   onUpdateDietLog: (date: string, log: DailyDietLog) => void;
   onSaveNewFavoriteFood: (food: SavedFood) => void;
+  // Facoltativa: se App la passa, nel foglio "Aggiungi" compare "Togli dai preferiti"
+  onDeleteSavedFood?: (id: string) => void;
 }
+
+const MEAL_ICONS: Record<MealType, typeof Coffee> = {
+  breakfast: Coffee,
+  lunch: Salad,
+  dinner: Utensils,
+  snack: Apple
+};
+
+const WATER_STEP = 250;
+
+// Un passo indietro per pochi secondi dopo aver tolto o copiato qualcosa
+interface UndoState {
+  date: string;
+  mealType: MealType;
+  previous: FoodItem[];
+  message: string;
+}
+
+const emptyMeals = (): DailyDietLog['meals'] => ({ breakfast: [], lunch: [], dinner: [], snack: [] });
 
 export const DietTab: React.FC<DietTabProps> = ({
   currentDate,
@@ -32,347 +59,470 @@ export const DietTab: React.FC<DietTabProps> = ({
   savedFoods,
   onDateChange,
   onUpdateDietLog,
-  onSaveNewFavoriteFood
+  onSaveNewFavoriteFood,
+  onDeleteSavedFood
 }) => {
   const [modalMealType, setModalMealType] = useState<MealType | null>(null);
+  const [editing, setEditing] = useState<{ mealType: MealType; foodId: string } | null>(null);
+  const [undo, setUndo] = useState<UndoState | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
 
-  const triggerHaptic = (ms = 10) => {
-    try {
-      if ('vibrate' in navigator) navigator.vibrate(ms);
-    } catch {}
-  };
+  // App ricarica il diario del nuovo giorno subito dopo il cambio di data:
+  // nel frattempo non bisogna scrivere i pasti del giorno prima sotto la data nuova.
+  const log: DailyDietLog =
+    !dietLog.date || dietLog.date === currentDate ? dietLog : Storage.getDietLog(currentDate);
+  const meals = { ...emptyMeals(), ...(log.meals || {}) };
+  const waterMl = Math.max(0, Number(log.waterMl) || 0);
+
+  // --- Data ---
+  const today = localDateStr();
+  const isToday = currentDate === today;
+
+  // App lasciata aperta dopo mezzanotte: se guardavi "oggi", al rientro passa al giorno nuovo
+  const lastToday = useRef(today);
+  const currentDateRef = useRef(currentDate);
+  currentDateRef.current = currentDate;
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = localDateStr();
+      const prev = lastToday.current;
+      if (now === prev) return;
+      lastToday.current = now;
+      if (currentDateRef.current === prev) onDateChange(now);
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [onDateChange]);
+
+  const dayLabel = (() => {
+    if (isToday) return 'Oggi';
+    if (currentDate === shiftLocalDate(today, -1)) return 'Ieri';
+    if (currentDate === shiftLocalDate(today, 1)) return 'Domani';
+    return null;
+  })();
+  const dateText = parseLocalDate(currentDate).toLocaleDateString('it-IT', {
+    weekday: dayLabel ? undefined : 'short',
+    day: 'numeric',
+    month: 'long'
+  });
 
   const shiftDate = (days: number) => {
-    triggerHaptic(8);
+    haptic(8);
     onDateChange(shiftLocalDate(currentDate, days));
   };
 
-  const isToday = currentDate === localDateStr();
+  // Cambiando giorno il "torna indietro" non vale più
+  useEffect(() => {
+    setUndo(null);
+    setEditing(null);
+  }, [currentDate]);
+  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
 
-  const formatDateDisplay = (dateStr: string) => {
-    const parts = dateStr.split('-');
-    const dateObj = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-    return dateObj.toLocaleDateString('it-IT', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short'
+  // --- Totali ---
+  const totals = sumValues(MEAL_ORDER.flatMap((m) => meals[m]));
+  const target = Math.max(0, Number(profile.targetCalories) || 0);
+  const remaining = target - totals.calories;
+  const over = target > 0 && remaining < 0;
+
+  // --- Ieri, per "Copia da ieri" ---
+  const yesterdayMeals = useMemo(() => {
+    const y = Storage.getDietLog(shiftLocalDate(currentDate, -1));
+    return { ...emptyMeals(), ...(y.meals || {}) };
+  }, [currentDate]);
+
+  // --- Scrittura ---
+  const writeMeal = (mealType: MealType, list: FoodItem[]) => {
+    onUpdateDietLog(currentDate, {
+      ...log,
+      date: currentDate,
+      meals: { ...meals, [mealType]: list }
     });
   };
 
-  const allMeals = [
-    ...(dietLog.meals.breakfast || []),
-    ...(dietLog.meals.lunch || []),
-    ...(dietLog.meals.dinner || []),
-    ...(dietLog.meals.snack || [])
-  ];
+  const showUndo = (state: UndoState) => {
+    setUndo(state);
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setUndo(null), 5000);
+  };
 
-  const totalCalories = allMeals.reduce((sum, item) => sum + (item.calories || 0), 0);
-  const totalProtein = Math.round(allMeals.reduce((sum, item) => sum + (item.protein || 0), 0));
-  const totalCarbs = Math.round(allMeals.reduce((sum, item) => sum + (item.carbs || 0), 0));
-  const totalFat = Math.round(allMeals.reduce((sum, item) => sum + (item.fat || 0), 0));
-
-  const remainingCalories = profile.targetCalories - totalCalories;
+  const clearUndo = () => {
+    window.clearTimeout(undoTimer.current);
+    setUndo(null);
+  };
 
   const handleAddFood = (mealType: MealType, food: FoodItem, saveToFavorites?: boolean) => {
-    triggerHaptic(15);
-    const currentList = dietLog.meals[mealType] || [];
-    const updatedLog: DailyDietLog = {
-      ...dietLog,
-      meals: {
-        ...dietLog.meals,
-        [mealType]: [...currentList, food]
-      }
-    };
-    onUpdateDietLog(currentDate, updatedLog);
+    clearUndo();
+    writeMeal(mealType, [...meals[mealType], food]);
 
     if (saveToFavorites) {
-      const saved: SavedFood = {
-        id: 'sf_' + Date.now(),
+      // Stesso nome già nei preferiti: lo aggiorna invece di farne un doppione
+      const existing = savedFoods.find((s) => normalizeText(s.name) === normalizeText(food.name));
+      onSaveNewFavoriteFood({
+        ...(existing || {}),
+        id: existing?.id ?? 'sf_' + Date.now(),
         name: food.name,
         defaultPortion: food.portion,
         calories: food.calories,
         protein: food.protein,
         carbs: food.carbs,
         fat: food.fat
-      };
-      onSaveNewFavoriteFood(saved);
+      });
     }
   };
 
+  const handleUpdateFood = (mealType: MealType, food: FoodItem) => {
+    haptic(12);
+    clearUndo();
+    writeMeal(mealType, meals[mealType].map((f) => (f.id === food.id ? food : f)));
+    setEditing(null);
+  };
+
   const handleRemoveFood = (mealType: MealType, foodId: string) => {
-    triggerHaptic(10);
-    const currentList = dietLog.meals[mealType] || [];
-    const updatedLog: DailyDietLog = {
-      ...dietLog,
-      meals: {
-        ...dietLog.meals,
-        [mealType]: currentList.filter(f => f.id !== foodId)
-      }
-    };
-    onUpdateDietLog(currentDate, updatedLog);
+    haptic(10);
+    const previous = meals[mealType];
+    const removed = previous.find((f) => f.id === foodId);
+    writeMeal(mealType, previous.filter((f) => f.id !== foodId));
+    setEditing(null);
+    showUndo({
+      date: currentDate,
+      mealType,
+      previous,
+      message: `Tolto: ${removed?.name ?? 'alimento'}`
+    });
   };
 
-  const handleAddWater = (ml: number) => {
-    triggerHaptic(12);
-    const newAmount = Math.max(0, (dietLog.waterMl || 0) + ml);
-    onUpdateDietLog(currentDate, { ...dietLog, waterMl: newAmount });
+  const handleCopyFromYesterday = (mealType: MealType) => {
+    const source = yesterdayMeals[mealType];
+    if (source.length === 0) return;
+    haptic(15);
+    const previous = meals[mealType];
+    writeMeal(mealType, [...previous, ...source.map((f) => ({ ...f, id: newFoodId() }))]);
+    showUndo({
+      date: currentDate,
+      mealType,
+      previous,
+      message: `Copiati ${source.length} ${source.length === 1 ? 'alimento' : 'alimenti'} da ieri`
+    });
   };
 
-  const MEALS_CONFIG: { type: MealType; label: string; icon: any }[] = [
-    { type: 'breakfast', label: 'Colazione', icon: Coffee },
-    { type: 'lunch', label: 'Pranzo', icon: Salad },
-    { type: 'dinner', label: 'Cena', icon: Utensils },
-    { type: 'snack', label: 'Spuntini', icon: Apple }
+  const handleUndo = () => {
+    if (!undo || undo.date !== currentDate) return;
+    haptic(10);
+    writeMeal(undo.mealType, undo.previous);
+    clearUndo();
+  };
+
+  const handleWater = (ml: number) => {
+    haptic(12);
+    onUpdateDietLog(currentDate, {
+      ...log,
+      date: currentDate,
+      meals,
+      waterMl: Math.max(0, waterMl + ml)
+    });
+  };
+
+  const editingFood = editing ? meals[editing.mealType].find((f) => f.id === editing.foodId) : undefined;
+
+  // --- Anello delle calorie ---
+  const RING = 112;
+  const STROKE = 11;
+  const radius = (RING - STROKE) / 2;
+  const circ = 2 * Math.PI * radius;
+  const progress = target > 0 ? Math.min(1, totals.calories / target) : 0;
+
+  const waterTarget = Math.max(0, Number(profile.targetWaterMl) || 0);
+  const waterPct = waterTarget > 0 ? Math.min(100, (waterMl / waterTarget) * 100) : 0;
+  const waterDone = waterTarget > 0 && waterMl >= waterTarget;
+
+  const macroRows: { label: string; value: number; target: number; bar: string; text: string }[] = [
+    { label: 'Proteine', value: totals.protein, target: profile.targetProtein, bar: 'bg-sky-400', text: 'text-sky-400' },
+    { label: 'Carbo', value: totals.carbs, target: profile.targetCarbs, bar: 'bg-amber-400', text: 'text-amber-400' },
+    { label: 'Grassi', value: totals.fat, target: profile.targetFat, bar: 'bg-rose-400', text: 'text-rose-400' }
   ];
 
   return (
     <div className="space-y-4 pb-28">
-      {/* Date Navigation Header */}
-      <div className="flex items-center justify-between ios-glass-card rounded-2xl p-2.5 shadow-lg">
+      {/* Giorno */}
+      <div className="flex items-center justify-between ios-glass-card rounded-2xl p-1.5 shadow-lg">
         <button
           onClick={() => shiftDate(-1)}
-          className="p-2 rounded-xl text-slate-400 hover:text-white active:scale-90 transition"
-          title="Giorno precedente"
+          className="w-11 h-11 rounded-xl text-slate-400 flex items-center justify-center active:bg-slate-800 active:scale-90 transition"
+          aria-label="Giorno precedente"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
 
-        <div className="text-center">
-          <div className="font-extrabold text-[16px] text-white capitalize tracking-tight">
-            {isToday ? 'Oggi, ' : ''}
-            {formatDateDisplay(currentDate)}
+        <div className="text-center min-w-0">
+          <div className="font-extrabold text-[16px] text-white tracking-tight truncate">
+            {dayLabel && <span>{dayLabel}, </span>}
+            <span className={dayLabel ? 'text-slate-300 font-bold' : 'capitalize'}>{dateText}</span>
           </div>
           {!isToday && (
             <button
-              onClick={() => { triggerHaptic(8); onDateChange(localDateStr()); }}
-              className="text-[11px] font-bold text-emerald-400 hover:underline"
+              onClick={() => { haptic(8); onDateChange(today); }}
+              className="text-[12px] font-bold text-emerald-400 px-2 py-0.5 active:opacity-60"
             >
-              Torna a Oggi
+              Torna a oggi
             </button>
           )}
         </div>
 
         <button
           onClick={() => shiftDate(1)}
-          className="p-2 rounded-xl text-slate-400 hover:text-white active:scale-90 transition"
-          title="Giorno successivo"
+          className="w-11 h-11 rounded-xl text-slate-400 flex items-center justify-center active:bg-slate-800 active:scale-90 transition"
+          aria-label="Giorno successivo"
         >
           <ChevronRight className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Main Nutrition Card (iOS Health / Fitness Ring Style) */}
-      <div className="ios-glass-card rounded-3xl p-5 shadow-xl relative overflow-hidden">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
-              Calorie Giornaliere
-            </span>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-3xl font-black font-mono text-white">
-                {totalCalories}
-              </span>
-              <span className="text-xs font-semibold text-slate-400">
-                / {profile.targetCalories} kcal
+      {/* Riepilogo calorie e macro */}
+      <div className="ios-glass-card rounded-3xl p-4 shadow-xl">
+        <div className="flex items-center gap-4">
+          <div className="relative shrink-0" style={{ width: RING, height: RING }}>
+            <svg width={RING} height={RING} className="-rotate-90">
+              <circle cx={RING / 2} cy={RING / 2} r={radius} fill="none" strokeWidth={STROKE} className="stroke-slate-800" />
+              <circle
+                cx={RING / 2}
+                cy={RING / 2}
+                r={radius}
+                fill="none"
+                strokeWidth={STROKE}
+                strokeLinecap="round"
+                strokeDasharray={circ}
+                strokeDashoffset={circ * (1 - progress)}
+                className={`${over ? 'stroke-red-500' : 'stroke-emerald-400'} transition-[stroke-dashoffset] duration-500`}
+                style={{ opacity: progress > 0 ? 1 : 0 }}
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-[22px] font-black font-mono text-white leading-none">{totals.calories}</span>
+              <span className="text-[10px] font-bold text-slate-400 mt-1">
+                {target > 0 ? `di ${target} kcal` : 'kcal'}
               </span>
             </div>
           </div>
 
-          <div
-            className={`px-3 py-1.5 rounded-2xl font-bold text-xs flex items-center gap-1.5 ${
-              remainingCalories >= 0
-                ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-500/30'
-                : 'bg-rose-950/60 text-rose-400 border border-rose-500/30'
-            }`}
-          >
-            <Flame className="w-4 h-4" />
-            <span>
-              {remainingCalories >= 0
-                ? `${remainingCalories} kcal rimaste`
-                : `${Math.abs(remainingCalories)} oltre target`}
-            </span>
+          <div className="min-w-0 flex-1">
+            {target > 0 ? (
+              <>
+                <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
+                  {over ? 'Oltre l’obiettivo' : 'Rimangono'}
+                </div>
+                <div className={`text-[28px] font-black font-mono leading-tight ${over ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {Math.abs(remaining)}
+                  <span className="text-sm font-bold text-slate-400 ml-1">kcal</span>
+                </div>
+                <div className="text-[11px] text-slate-500 font-medium">
+                  {Math.round(progress * 100)}% dell’obiettivo
+                </div>
+              </>
+            ) : (
+              <div className="text-xs text-slate-400">
+                Imposta l’obiettivo di calorie nelle Impostazioni.
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Calorie Progress Bar */}
-        <div className="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden mb-4">
-          <div
-            className={`h-full transition-all duration-500 ${
-              totalCalories > profile.targetCalories
-                ? 'bg-rose-500'
-                : 'bg-gradient-to-r from-emerald-500 to-teal-400'
-            }`}
-            style={{
-              width: `${Math.min(100, (totalCalories / (profile.targetCalories || 1)) * 100)}%`
-            }}
-          />
-        </div>
-
-        {/* 3 Macro Cards */}
-        <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-slate-800/80">
-          <div className="bg-slate-950/70 p-2.5 rounded-2xl border border-slate-800/60">
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-extrabold text-sky-400">Proteine</span>
-              <span className="font-mono text-slate-300 font-bold">{totalProtein}g</span>
-            </div>
-            <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-sky-400 h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.min(100, (totalProtein / (profile.targetProtein || 1)) * 100)}%`
-                }}
-              />
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1 text-right font-medium">
-              Target: {profile.targetProtein}g
-            </div>
-          </div>
-
-          <div className="bg-slate-950/70 p-2.5 rounded-2xl border border-slate-800/60">
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-extrabold text-amber-400">Carbo</span>
-              <span className="font-mono text-slate-300 font-bold">{totalCarbs}g</span>
-            </div>
-            <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-amber-400 h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.min(100, (totalCarbs / (profile.targetCarbs || 1)) * 100)}%`
-                }}
-              />
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1 text-right font-medium">
-              Target: {profile.targetCarbs}g
-            </div>
-          </div>
-
-          <div className="bg-slate-950/70 p-2.5 rounded-2xl border border-slate-800/60">
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-extrabold text-rose-400">Grassi</span>
-              <span className="font-mono text-slate-300 font-bold">{totalFat}g</span>
-            </div>
-            <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-rose-400 h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.min(100, (totalFat / (profile.targetFat || 1)) * 100)}%`
-                }}
-              />
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1 text-right font-medium">
-              Target: {profile.targetFat}g
-            </div>
-          </div>
+        <div className="mt-4 pt-3 border-t border-slate-800/80 space-y-2.5">
+          {macroRows.map((m) => {
+            const t = Math.max(0, Number(m.target) || 0);
+            const pct = t > 0 ? Math.min(100, (m.value / t) * 100) : 0;
+            return (
+              <div key={m.label} className="flex items-center gap-3">
+                <span className={`w-16 shrink-0 text-xs font-extrabold ${m.text}`}>{m.label}</span>
+                <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div className={`h-full rounded-full ${m.bar} transition-all duration-300`} style={{ width: `${pct}%` }} />
+                </div>
+                <span className="w-[86px] shrink-0 text-right text-xs font-mono">
+                  <span className="text-white font-bold">{fmt(m.value, 0)}</span>
+                  <span className="text-slate-500">{t > 0 ? ` / ${t}` : ''} g</span>
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      {/* Water Hydration Card */}
-      <div className="ios-glass-card rounded-2xl p-3.5 flex items-center justify-between">
+      {/* Acqua */}
+      <div className="ios-glass-card rounded-2xl p-3.5 space-y-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
+          <div className="w-10 h-10 shrink-0 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
             <Droplets className="w-5 h-5" />
           </div>
-          <div>
-            <div className="text-xs font-bold text-slate-400">Idratazione</div>
-            <div className="text-[15px] font-black font-mono text-white">
-              {dietLog.waterMl || 0} / {profile.targetWaterMl} ml
+          <div className="flex-1 min-w-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-bold text-slate-400">Acqua</span>
+              <span className="text-[15px] font-black font-mono text-white">
+                {fmt(waterMl / 1000, 2)}
+                <span className="text-xs font-bold text-slate-500">
+                  {waterTarget > 0 ? ` / ${fmt(waterTarget / 1000, 2)}` : ''} L
+                </span>
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${waterDone ? 'bg-emerald-400' : 'bg-blue-400'}`}
+                style={{ width: `${waterPct}%` }}
+              />
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-[48px_1fr_1fr] gap-2">
           <button
-            onClick={() => handleAddWater(250)}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 text-blue-400 font-bold text-xs active:scale-90 transition"
+            onClick={() => handleWater(-WATER_STEP)}
+            disabled={waterMl <= 0}
+            aria-label={`Togli ${WATER_STEP} ml`}
+            className="h-11 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center disabled:opacity-30 active:scale-90 transition"
           >
-            +250 ml
+            <Minus className="w-4 h-4" />
           </button>
           <button
-            onClick={() => handleAddWater(500)}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 text-blue-400 font-bold text-xs active:scale-90 transition"
+            onClick={() => handleWater(WATER_STEP)}
+            className="h-11 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-300 font-bold text-sm active:scale-95 transition"
           >
-            +500 ml
+            +{WATER_STEP} ml
+          </button>
+          <button
+            onClick={() => handleWater(WATER_STEP * 2)}
+            className="h-11 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-300 font-bold text-sm active:scale-95 transition"
+          >
+            +{WATER_STEP * 2} ml
           </button>
         </div>
       </div>
 
-      {/* Meals List */}
+      {/* Pasti */}
       <div className="space-y-3">
-        {MEALS_CONFIG.map(({ type, label, icon: Icon }) => {
-          const foods = dietLog.meals[type] || [];
-          const mealKcal = foods.reduce((sum, f) => sum + (f.calories || 0), 0);
-          const mealP = Math.round(foods.reduce((sum, f) => sum + (f.protein || 0), 0));
-          const mealC = Math.round(foods.reduce((sum, f) => sum + (f.carbs || 0), 0));
-          const mealF = Math.round(foods.reduce((sum, f) => sum + (f.fat || 0), 0));
+        {MEAL_ORDER.map((type) => {
+          const Icon = MEAL_ICONS[type];
+          const foods = meals[type];
+          const mealTotals = sumValues(foods);
+          const fromYesterday = yesterdayMeals[type];
+          const yesterdayKcal = sumValues(fromYesterday).calories;
 
           return (
-            <div
-              key={type}
-              className="ios-glass-card rounded-2xl p-4 shadow-lg"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800/80">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center text-emerald-400">
+            <div key={type} className="ios-glass-card rounded-2xl p-4 shadow-lg">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 shrink-0 rounded-xl bg-slate-800 flex items-center justify-center text-emerald-400">
                     <Icon className="w-4 h-4" />
                   </div>
-                  <div>
-                    <h4 className="font-extrabold text-[15px] text-white">{label}</h4>
-                    <span className="text-[11px] text-slate-400 font-medium">
-                      {mealKcal} kcal • P:{mealP}g C:{mealC}g F:{mealF}g
-                    </span>
+                  <div className="min-w-0">
+                    <h4 className="font-extrabold text-[15px] text-white leading-tight">
+                      {MEAL_LABELS[type]}
+                      {foods.length > 0 && (
+                        <span className="ml-2 text-emerald-400 font-mono text-[13px]">{mealTotals.calories} kcal</span>
+                      )}
+                    </h4>
+                    {foods.length > 0 && (
+                      <MacroInline values={mealTotals} className="block text-[11px] text-slate-400 truncate" />
+                    )}
                   </div>
                 </div>
 
                 <button
-                  onClick={() => { triggerHaptic(8); setModalMealType(type); }}
-                  className="flex items-center gap-1 text-xs font-bold text-emerald-400 px-3 py-1.5 rounded-xl bg-slate-800/80 active:scale-90 transition"
+                  onClick={() => { haptic(8); setModalMealType(type); }}
+                  className="h-10 shrink-0 flex items-center gap-1 text-[13px] font-bold text-emerald-400 pl-2.5 pr-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 active:scale-95 transition"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Aggiungi</span>
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                  Aggiungi
                 </button>
               </div>
 
-              {/* Meal Items */}
-              <div className="mt-2.5 space-y-1.5">
-                {foods.map((food) => (
-                  <div
-                    key={food.id}
-                    className="p-2.5 bg-slate-950/70 border border-slate-800/60 rounded-xl flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="font-bold text-xs text-white">{food.name}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {food.portion} •{' '}
-                        <strong className="text-emerald-400">{food.calories} kcal</strong> (P:
-                        {food.protein}g C:{food.carbs}g F:{food.fat}g)
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => handleRemoveFood(type, food.id)}
-                      className="p-2 text-slate-500 hover:text-red-400 rounded-lg active:scale-90 transition"
+              {foods.length > 0 && (
+                <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-1.5">
+                  {foods.map((food) => (
+                    <div
+                      key={food.id}
+                      className="flex items-stretch bg-slate-950/70 border border-slate-800/60 rounded-xl overflow-hidden"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        onClick={() => { haptic(6); setEditing({ mealType: type, foodId: food.id }); }}
+                        className="flex-1 min-w-0 pl-3 pr-2 py-2.5 text-left active:bg-slate-800/60 transition"
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="font-bold text-[13px] text-white truncate">{food.name}</span>
+                          <span className="shrink-0 font-mono font-bold text-[13px] text-emerald-400">
+                            {fmt(Number(food.calories) || 0, 0)}
+                            <span className="text-[10px] text-emerald-400/70"> kcal</span>
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2 mt-0.5 text-[11px] text-slate-400">
+                          <span className="truncate">{food.portion}</span>
+                          <MacroInline values={food} className="shrink-0" />
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => handleRemoveFood(type, food.id)}
+                        aria-label={`Togli ${food.name}`}
+                        className="w-11 shrink-0 flex items-center justify-center text-slate-500 active:text-rose-400 active:bg-rose-500/10 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
-                {foods.length === 0 && (
-                  <div className="py-2 text-center text-xs text-slate-500">
-                    Nessun alimento registrato.
-                  </div>
-                )}
-              </div>
+              {foods.length === 0 && fromYesterday.length > 0 && (
+                <button
+                  onClick={() => handleCopyFromYesterday(type)}
+                  className="mt-3 w-full h-11 rounded-xl border border-dashed border-slate-700 text-[13px] font-bold text-slate-300 flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                >
+                  <Copy className="w-4 h-4 text-emerald-400" />
+                  Copia da ieri
+                  <span className="text-slate-500 font-semibold">
+                    ({fromYesterday.length} · {yesterdayKcal} kcal)
+                  </span>
+                </button>
+              )}
             </div>
           );
         })}
       </div>
 
+      {undo && undo.date === currentDate && (
+        <div className="fixed left-0 right-0 bottom-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] z-40 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto max-w-md w-full flex items-center gap-3 pl-4 pr-1.5 py-1.5 rounded-2xl bg-slate-800 border border-slate-700 shadow-2xl">
+            <span className="flex-1 min-w-0 text-sm text-white font-semibold truncate">{undo.message}</span>
+            <button
+              onClick={handleUndo}
+              className="h-10 px-4 shrink-0 rounded-xl text-sm font-black text-emerald-400 active:bg-slate-700 transition"
+            >
+              Annulla
+            </button>
+          </div>
+        </div>
+      )}
+
       {modalMealType && (
         <AddFoodModal
           mealType={modalMealType}
+          currentDate={currentDate}
           savedFoods={savedFoods}
           onAddFood={handleAddFood}
+          onDeleteSavedFood={onDeleteSavedFood}
           onClose={() => setModalMealType(null)}
+        />
+      )}
+
+      {editing && editingFood && (
+        <FoodEditSheet
+          key={editingFood.id}
+          food={editingFood}
+          mealType={editing.mealType}
+          onSave={(food) => handleUpdateFood(editing.mealType, food)}
+          onRemove={() => handleRemoveFood(editing.mealType, editingFood.id)}
+          onClose={() => setEditing(null)}
         />
       )}
     </div>

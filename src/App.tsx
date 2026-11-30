@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { localDateStr } from './utils/date';
 import { getLastPerformance, newId } from './utils/workoutHelpers';
 import { clearLocationHash, readRoutineFromLocationHash, SharedRoutinePayload } from './utils/share';
@@ -57,6 +57,21 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Se l'app resta aperta oltre mezzanotte, al rientro "oggi" diventa il giorno nuovo
+  const lastToday = useRef(todayStr);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = localDateStr();
+      if (now === lastToday.current) return;
+      const wasToday = lastToday.current;
+      lastToday.current = now;
+      setCurrentDate(d => (d === wasToday ? now : d));
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
   // Sync diet log when selected date changes
   useEffect(() => {
     setDietLog(Storage.getDietLog(currentDate));
@@ -111,6 +126,7 @@ export default function App() {
         exerciseId: re.exerciseId,
         name: exDef ? exDef.name : 'Esercizio',
         category: exDef ? exDef.category : ('altro' as MuscleCategory),
+        targetReps: re.targetReps,
         sets
       };
     });
@@ -142,11 +158,33 @@ export default function App() {
     setCurrentTab('history');
   };
 
+  // Scartare un allenamento si può annullare: resta da parte per qualche secondo
+  const [discarded, setDiscarded] = useState<WorkoutSession | null>(null);
+  useEffect(() => {
+    if (!discarded) return;
+    const t = setTimeout(() => setDiscarded(null), 10000);
+    return () => clearTimeout(t);
+  }, [discarded]);
+
   const handleCancelActiveWorkout = () => {
-    if (confirm('Vuoi davvero annullare e cancellare questo allenamento in corso?')) {
-      setActiveWorkout(null);
-      setWorkoutOpen(false);
-    }
+    if (!activeWorkout) return;
+    const done = activeWorkout.exercises.reduce((n, ex) => n + ex.sets.filter(s => s.completed).length, 0);
+    const msg = done > 0
+      ? `Scartare l'allenamento? Hai già segnato ${done} serie: non finiranno nello storico.`
+      : "Scartare l'allenamento?";
+    if (!confirm(msg)) return;
+    setDiscarded({ ...activeWorkout, durationSeconds: Math.floor((Date.now() - activeWorkout.startTime) / 1000) });
+    setActiveWorkout(null);
+    setWorkoutOpen(false);
+  };
+
+  const handleRestoreDiscarded = () => {
+    if (!discarded) return;
+    if (activeWorkout && !confirm("C'è già un allenamento in corso: sostituirlo con quello scartato?")) return;
+    setActiveWorkout(discarded);
+    setWorkoutOpen(true);
+    setCurrentTab('workout');
+    setDiscarded(null);
   };
 
   // Routine management
@@ -183,6 +221,57 @@ export default function App() {
   const handleSaveNewFavoriteFood = (food: SavedFood) => {
     const updated = Storage.addSavedFood(food);
     setSavedFoods(updated);
+  };
+
+  // Rinomina un esercizio ovunque: libreria, schede (lo trovano per id),
+  // storico e allenamento in corso, così i progressi restano uniti
+  const handleRenameExercise = (exerciseDefId: string, newName: string) => {
+    const name = newName.trim();
+    if (!name) return;
+    const lib = exercisesLibrary.map(e => (e.id === exerciseDefId ? { ...e, name } : e));
+    Storage.saveExercises(lib);
+    setExercisesLibrary(lib);
+
+    const renamedSessions = sessions.map(sess =>
+      sess.exercises.some(ex => ex.exerciseId === exerciseDefId)
+        ? { ...sess, exercises: sess.exercises.map(ex => (ex.exerciseId === exerciseDefId ? { ...ex, name } : ex)) }
+        : sess
+    );
+    Storage.saveSessions(renamedSessions);
+    setSessions(renamedSessions);
+
+    if (activeWorkout) {
+      setActiveWorkout({
+        ...activeWorkout,
+        exercises: activeWorkout.exercises.map(ex => (ex.exerciseId === exerciseDefId ? { ...ex, name } : ex))
+      });
+    }
+  };
+
+  const handleUpdateExerciseDef = (updated: ExerciseDefinition) => {
+    if (updated.name !== exercisesLibrary.find(e => e.id === updated.id)?.name) {
+      handleRenameExercise(updated.id, updated.name);
+    }
+    const lib = Storage.getExercises().map(e => (e.id === updated.id ? updated : e));
+    Storage.saveExercises(lib);
+    setExercisesLibrary(lib);
+    // La categoria si aggiorna anche nello storico, per i filtri
+    const sess = Storage.getSessions().map(s => ({
+      ...s,
+      exercises: s.exercises.map(ex => (ex.exerciseId === updated.id ? { ...ex, category: updated.category } : ex))
+    }));
+    Storage.saveSessions(sess);
+    setSessions(sess);
+  };
+
+  const handleDeleteExerciseDef = (id: string) => {
+    const lib = exercisesLibrary.filter(e => e.id !== id);
+    Storage.saveExercises(lib);
+    setExercisesLibrary(lib);
+    // Toglie l'esercizio dalle schede; lo storico resta com'è
+    const rts = routines.map(r => ({ ...r, exercises: r.exercises.filter(re => re.exerciseId !== id) }));
+    Storage.saveRoutines(rts);
+    setRoutines(rts);
   };
 
   // History & Weight actions
@@ -252,6 +341,9 @@ export default function App() {
             onStartRoutineWorkout={handleStartRoutineWorkout}
             onResumeWorkout={() => setWorkoutOpen(true)}
             onImportSharedRoutine={handleImportSharedRoutine}
+            onUpdateExercise={handleUpdateExerciseDef}
+            onDeleteExercise={handleDeleteExerciseDef}
+            defaultRestSeconds={profile.defaultRestSeconds}
             onSaveRoutine={handleSaveRoutine}
             onDeleteRoutine={handleDeleteRoutine}
             onAddNewExercise={handleAddNewExercise}
@@ -268,12 +360,14 @@ export default function App() {
             onDateChange={setCurrentDate}
             onUpdateDietLog={handleUpdateDietLog}
             onSaveNewFavoriteFood={handleSaveNewFavoriteFood}
+            onDeleteSavedFood={(id) => setSavedFoods(Storage.deleteSavedFood(id))}
           />
         )}
 
         {currentTab === 'history' && (
           <HistoryTab
             sessions={sessions}
+            exercisesLibrary={exercisesLibrary}
             weightRecords={weightRecords}
             onDeleteSession={handleDeleteSession}
             onAddWeightRecord={handleAddWeightRecord}
@@ -302,7 +396,23 @@ export default function App() {
           onFinishWorkout={handleFinishActiveWorkout}
           onCancelWorkout={handleCancelActiveWorkout}
           onAddNewExerciseToLibrary={handleAddNewExercise}
+          onRenameExercise={handleRenameExercise}
         />
+      )}
+
+      {/* Avviso dopo aver scartato un allenamento, con "Ripristina" */}
+      {discarded && !activeWorkout && (
+        <div className="fixed left-3 right-3 bottom-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] z-[45] max-w-md mx-auto">
+          <div className="flex items-center justify-between gap-3 p-3 pl-4 rounded-2xl bg-slate-800 border border-slate-700 shadow-2xl">
+            <span className="text-xs font-semibold text-slate-200">Allenamento scartato</span>
+            <button
+              onClick={handleRestoreDiscarded}
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs active:scale-95 transition"
+            >
+              Ripristina
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Bottom Tab Navigation Bar */}

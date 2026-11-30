@@ -12,7 +12,8 @@ import {
   ChevronDown,
   ChevronUp,
   Share2,
-  Download
+  Download,
+  BookOpen
 } from 'lucide-react';
 import {
   ExerciseDefinition,
@@ -22,6 +23,7 @@ import {
 } from '../../types';
 import { WORKOUT_GUIDELINES } from '../../utils/defaults';
 import { RoutineManagerModal } from './RoutineManagerModal';
+import { ExerciseLibraryModal } from './ExerciseLibraryModal';
 import { buildRoutineShareLink, parseRoutineShare, SharedRoutinePayload, shareLink } from '../../utils/share';
 import { haptic } from '../../utils/platform';
 
@@ -38,6 +40,9 @@ interface WorkoutTabProps {
   onAddNewExercise: (name: string, category: MuscleCategory) => ExerciseDefinition;
   onViewHistory: () => void;
   onImportSharedRoutine: (shared: SharedRoutinePayload) => boolean;
+  onUpdateExercise: (exercise: ExerciseDefinition) => void;
+  onDeleteExercise: (id: string) => void;
+  defaultRestSeconds: number;
 }
 
 export const WorkoutTab: React.FC<WorkoutTabProps> = ({
@@ -52,13 +57,17 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   onDeleteRoutine,
   onAddNewExercise,
   onViewHistory,
-  onImportSharedRoutine
+  onImportSharedRoutine,
+  onUpdateExercise,
+  onDeleteExercise,
+  defaultRestSeconds
 }) => {
   const [editingRoutine, setEditingRoutine] = useState<WorkoutRoutine | null | 'new'>(null);
   const [showGuidelines, setShowGuidelines] = useState<boolean>(false);
 
   const triggerHaptic = (ms = 10) => haptic(ms);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   // Le regole del PDF valgono solo per la scheda del crociato
   const hasPdfPlan = routines.some((r) => r.id.startsWith('routine_day'));
@@ -95,15 +104,17 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
     <div className="space-y-4 pb-28">
       {/* Active Workout Resume Card (if any ongoing) */}
       {activeWorkout && (
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 rounded-3xl p-5 shadow-xl shadow-emerald-950/40 text-slate-950 relative overflow-hidden animate-pulse">
+        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 rounded-3xl p-5 shadow-xl shadow-emerald-950/40 text-slate-950 relative overflow-hidden">
           <div className="flex items-center justify-between">
             <div>
               <span className="text-[10px] font-black uppercase tracking-wider bg-slate-950 text-emerald-400 px-2.5 py-1 rounded-full">
-                In Corso Adesso
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1 align-middle" />In corso
               </span>
               <h3 className="text-xl font-black mt-2 text-white">{activeWorkout.title}</h3>
               <p className="text-xs text-emerald-100 mt-0.5">
-                {activeWorkout.exercises.length} esercizi in registrazione
+                {activeWorkout.exercises.length} esercizi ·{' '}
+                {activeWorkout.exercises.reduce((n, ex) => n + ex.sets.filter((st) => st.completed).length, 0)}/
+                {activeWorkout.exercises.reduce((n, ex) => n + ex.sets.length, 0)} serie fatte
               </p>
             </div>
             <button
@@ -175,6 +186,20 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-emerald-400 transition" />
         </button>
       </div>
+
+      <button
+        onClick={() => { triggerHaptic(8); setLibraryOpen(true); }}
+        className="w-full px-4 py-3 rounded-2xl ios-glass-card flex items-center justify-between active:scale-[0.98] transition"
+      >
+        <div className="flex items-center gap-3">
+          <BookOpen className="w-5 h-5 text-emerald-400" />
+          <div className="text-left">
+            <div className="font-bold text-sm text-white">I tuoi esercizi</div>
+            <div className="text-[11px] text-slate-400">{exercisesLibrary.length} in libreria · rinomina, recupero, progressi</div>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-slate-500" />
+      </button>
 
       {/* Routines / Schede Section */}
       <div>
@@ -320,6 +345,19 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           })}
         </div>
       </div>
+
+      {libraryOpen && (
+        <ExerciseLibraryModal
+          exercisesLibrary={exercisesLibrary}
+          routines={routines}
+          sessions={completedSessions}
+          defaultRestSeconds={defaultRestSeconds}
+          onCreate={onAddNewExercise}
+          onUpdate={onUpdateExercise}
+          onDelete={onDeleteExercise}
+          onClose={() => setLibraryOpen(false)}
+        />
+      )}
 
       {/* Routine Manager Modal */}
       {editingRoutine && (

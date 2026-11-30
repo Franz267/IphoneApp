@@ -32,6 +32,7 @@ export interface WorkoutExercise {
   category: MuscleCategory;
   sets: WorkoutSet[];
   notes?: string;
+  targetReps?: string; // dalla scheda, es. "8-10": serve per il consiglio di progressione
 }
 
 export interface WorkoutSession {

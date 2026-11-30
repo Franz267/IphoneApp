@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Clock,
@@ -7,12 +7,17 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
-  Scale
+  Scale,
+  ChevronRight
 } from 'lucide-react';
-import { WeightRecord, WorkoutSession } from '../../types';
+import { ExerciseDefinition, WeightRecord, WorkoutSession } from '../../types';
+import { ExerciseHistoryEntry, formatKg, formatShortDate, getExerciseHistory } from '../../utils/workoutHelpers';
+import { haptic } from '../../utils/platform';
+import { DeltaBadge, ExerciseProgressSheet } from '../ExerciseProgressSheet';
 
 interface HistoryTabProps {
   sessions: WorkoutSession[];
+  exercisesLibrary: ExerciseDefinition[];
   weightRecords: WeightRecord[];
   onDeleteSession: (id: string) => void;
   onAddWeightRecord: (weight: number) => void;
@@ -20,6 +25,7 @@ interface HistoryTabProps {
 
 export const HistoryTab: React.FC<HistoryTabProps> = ({
   sessions,
+  exercisesLibrary,
   weightRecords,
   onDeleteSession,
   onAddWeightRecord
@@ -34,28 +40,44 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
     } catch {}
   };
 
-  const personalRecords: Record<string, { maxWeight: number; reps: number; date: string }> = {};
+  const [progressFor, setProgressFor] = useState<{ exerciseId: string; name: string } | null>(null);
 
-  sessions.forEach((sess) => {
-    sess.exercises.forEach((ex) => {
-      ex.sets.forEach((set) => {
-        if (set.completed && set.weight > 0) {
-          const currentRecord = personalRecords[ex.name];
-          if (!currentRecord || set.weight > currentRecord.maxWeight) {
-            personalRecords[ex.name] = {
-              maxWeight: set.weight,
-              reps: set.reps,
-              date: sess.date
-            };
-          }
-        }
-      });
+  // Storico di ogni esercizio, dal più recente (per confronti, record e progressi)
+  const historyByExercise = useMemo(() => {
+    const ids = new Set<string>();
+    sessions.forEach((s) => s.exercises.forEach((ex) => ids.add(ex.exerciseId)));
+    const m: Record<string, ExerciseHistoryEntry[]> = {};
+    ids.forEach((id) => {
+      const h = getExerciseHistory(sessions, id);
+      if (h.length > 0) m[id] = h;
     });
-  });
+    return m;
+  }, [sessions]);
 
-  const prList = Object.entries(personalRecords).sort(
-    (a, b) => b[1].maxWeight - a[1].maxWeight
-  );
+  const nameOf = (exerciseId: string, fallback: string) =>
+    exercisesLibrary.find((e) => e.id === exerciseId)?.name ?? fallback;
+
+  // Confronto di un esercizio di una sessione con la volta prima
+  const entryInSession = (exerciseId: string, sessionId: string) => {
+    const h = historyByExercise[exerciseId];
+    if (!h) return null;
+    const idx = h.findIndex((e) => e.sessionId === sessionId);
+    if (idx < 0) return null;
+    const older = h.slice(idx + 1);
+    const isRecord = older.length > 0 && h[idx].maxWeight > Math.max(...older.map((e) => e.maxWeight));
+    return { cur: h[idx], prev: h[idx + 1], isRecord };
+  };
+
+  const lastNameById: Record<string, string> = {};
+  sessions.slice().reverse().forEach((s) => s.exercises.forEach((ex) => { lastNameById[ex.exerciseId] = ex.name; }));
+
+  const prList = Object.entries(historyByExercise)
+    .map(([id, h]) => {
+      const record = h.reduce((b, e) => (e.maxWeight > b.maxWeight ? e : b));
+      return { id, name: nameOf(id, lastNameById[id] ?? 'Esercizio'), record, latest: h[0], prev: h[1], count: h.length };
+    })
+    .filter((r) => r.record.maxWeight > 0)
+    .sort((a, b) => a.name.localeCompare(b.name, 'it'));
 
   const handleSaveWeight = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +99,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           onClick={() => { triggerHaptic(8); setActiveSubTab('workouts'); }}
           className={`py-2 text-xs font-bold rounded-xl transition active:scale-95 ${
             activeSubTab === 'workouts'
-              ? 'bg-slate-850 text-white shadow-md'
+              ? 'bg-slate-800 text-white shadow-md'
               : 'text-slate-400'
           }`}
         >
@@ -87,7 +109,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           onClick={() => { triggerHaptic(8); setActiveSubTab('prs'); }}
           className={`py-2 text-xs font-bold rounded-xl transition active:scale-95 ${
             activeSubTab === 'prs'
-              ? 'bg-slate-850 text-white shadow-md'
+              ? 'bg-slate-800 text-white shadow-md'
               : 'text-slate-400'
           }`}
         >
@@ -97,7 +119,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           onClick={() => { triggerHaptic(8); setActiveSubTab('weight'); }}
           className={`py-2 text-xs font-bold rounded-xl transition active:scale-95 ${
             activeSubTab === 'weight'
-              ? 'bg-slate-850 text-white shadow-md'
+              ? 'bg-slate-800 text-white shadow-md'
               : 'text-slate-400'
           }`}
         >
@@ -126,7 +148,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     triggerHaptic(8);
                     setExpandedSessionId(isExpanded ? null : sess.id);
                   }}
-                  className="p-4 flex items-center justify-between cursor-pointer active:bg-slate-850 transition"
+                  className="p-4 flex items-center justify-between cursor-pointer active:bg-slate-800 transition"
                 >
                   <div>
                     <h4 className="font-extrabold text-[16px] text-white tracking-tight">{sess.title}</h4>
@@ -163,25 +185,42 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 {/* Expanded Details */}
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-1 border-t border-slate-800/80 space-y-3 bg-slate-950/40">
-                    {sess.exercises.map((ex) => (
-                      <div key={ex.id} className="pt-2">
-                        <div className="font-bold text-xs text-slate-300">{ex.name}</div>
-                        <div className="flex flex-wrap gap-1.5 mt-1.5">
-                          {ex.sets.map((s) => (
-                            <span
-                              key={s.id}
-                              className={`text-[11px] px-2.5 py-1 rounded-lg font-mono ${
-                                s.completed
-                                  ? 'bg-slate-900 border border-emerald-500/40 text-emerald-300 font-bold'
-                                  : 'bg-slate-900/60 text-slate-500'
-                              }`}
-                            >
-                              {s.weight}kg × {s.reps}
+                    {sess.exercises.map((ex) => {
+                      const cmp = entryInSession(ex.exerciseId, sess.id);
+                      return (
+                        <div key={ex.id} className="pt-2">
+                          <button
+                            onClick={() => { haptic(8); setProgressFor({ exerciseId: ex.exerciseId, name: ex.name }); }}
+                            className="w-full flex items-center justify-between gap-2 text-left active:opacity-70"
+                          >
+                            <span className="font-bold text-xs text-slate-200 flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{ex.name}</span>
+                              {cmp?.isRecord && <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="record" />}
                             </span>
-                          ))}
+                            {cmp && <DeltaBadge cur={cmp.cur} prev={cmp.prev} />}
+                          </button>
+                          <div className="flex flex-wrap gap-1.5 mt-1.5">
+                            {ex.sets.map((st) => (
+                              <span
+                                key={st.id}
+                                className={`text-[11px] px-2.5 py-1 rounded-lg font-mono ${
+                                  st.completed
+                                    ? 'bg-slate-900 border border-emerald-500/40 text-emerald-300 font-bold'
+                                    : 'bg-slate-900/60 text-slate-600 line-through'
+                                }`}
+                              >
+                                {formatKg(st.weight)} kg × {st.reps}
+                              </span>
+                            ))}
+                          </div>
+                          {cmp?.prev && (
+                            <div className="text-[10px] text-slate-500 mt-1 font-mono">
+                              Volta prima ({formatShortDate(cmp.prev.date)}): {cmp.prev.sets.map((x) => `${formatKg(x.weight)}×${x.reps}`).join(' · ')}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -209,29 +248,34 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               <span>I Tuoi Massimali Raggiunti</span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Calcolati automaticamente dai tuoi carichi più pesanti registrati negli allenamenti.
+              Il carico più pesante per ogni esercizio. Tocca un esercizio per vedere grafico e sessioni.
             </p>
           </div>
 
           <div className="space-y-2">
-            {prList.map(([exName, record]) => (
-              <div
-                key={exName}
-                className="p-3.5 ios-glass-card rounded-2xl flex items-center justify-between"
+            {prList.map((r) => (
+              <button
+                key={r.id}
+                onClick={() => { haptic(8); setProgressFor({ exerciseId: r.id, name: r.name }); }}
+                className="w-full text-left p-3.5 ios-glass-card rounded-2xl flex items-center justify-between gap-3 active:scale-[0.98] transition"
               >
-                <div>
-                  <h4 className="font-bold text-sm text-white">{exName}</h4>
+                <div className="min-w-0">
+                  <h4 className="font-bold text-sm text-white">{r.name}</h4>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    {record.reps} ripetizioni • {new Date(record.date).toLocaleDateString('it-IT')}
+                    Ultima: {formatKg(r.latest.bestSet.weight)}×{r.latest.bestSet.reps} · {formatShortDate(r.latest.date)}
                   </div>
+                  <div className="mt-1"><DeltaBadge cur={r.latest} prev={r.prev} /></div>
                 </div>
-                <div className="text-right">
-                  <div className="text-xl font-black font-mono text-emerald-400">
-                    {record.maxWeight} kg
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <div className="text-xl font-black font-mono text-emerald-400">{formatKg(r.record.maxWeight)} kg</div>
+                    <span className="text-[10px] uppercase font-bold text-amber-400">
+                      Record × {r.record.bestSet.reps}
+                    </span>
                   </div>
-                  <span className="text-[10px] uppercase font-bold text-amber-400">Record</span>
+                  <ChevronRight className="w-4 h-4 text-slate-500" />
                 </div>
-              </div>
+              </button>
             ))}
 
             {prList.length === 0 && (
@@ -311,6 +355,15 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             ))}
           </div>
         </div>
+      )}
+      {progressFor && (
+        <ExerciseProgressSheet
+          exerciseId={progressFor.exerciseId}
+          fallbackName={progressFor.name}
+          exercisesLibrary={exercisesLibrary}
+          sessions={sessions}
+          onClose={() => setProgressFor(null)}
+        />
       )}
     </div>
   );

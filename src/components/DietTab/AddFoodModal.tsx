@@ -1,295 +1,599 @@
-import React, { useState } from 'react';
-import { X, Search, Plus, Sparkles, Check } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronLeft, Clock, Plus, Search, Star, X, Zap } from 'lucide-react';
 import { FoodItem, MealType, SavedFood } from '../../types';
+import { Storage } from '../../utils/storage';
+import { shiftLocalDate } from '../../utils/date';
+import { haptic } from '../../utils/platform';
+import { BottomSheet } from './BottomSheet';
+import { MacroInline, NutritionPreview, PortionEditor } from './PortionEditor';
+import {
+  MEAL_ORDER,
+  MEAL_TO,
+  PortionSource,
+  applyPortion,
+  fmt,
+  kcalFromMacros,
+  matchesQuery,
+  normalizeText,
+  parseDecimal,
+  roundKcal,
+  roundMacro,
+  sanitizeDecimalInput,
+  splitPortion,
+  toFoodItem
+} from './dietUtils';
 
 interface AddFoodModalProps {
   mealType: MealType;
+  currentDate: string; // YYYY-MM-DD
   savedFoods: SavedFood[];
   onAddFood: (mealType: MealType, food: FoodItem, saveToFavorites?: boolean) => void;
+  onDeleteSavedFood?: (id: string) => void;
   onClose: () => void;
 }
 
-const MEAL_NAMES: Record<MealType, string> = {
-  breakfast: 'Colazione',
-  lunch: 'Pranzo',
-  dinner: 'Cena',
-  snack: 'Spuntino'
-};
+// Un alimento da proporre: dai preferiti e/o dai giorni passati
+interface Candidate {
+  key: string;
+  source: PortionSource;
+  saved?: SavedFood;
+  uses: number; // volte negli ultimi 30 giorni
+  usesInMeal: number; // di cui in questo pasto
+  lastDate?: string;
+}
+
+const HISTORY_DAYS = 30;
+const TOP_RECENT = 6;
+
+const score = (c: Candidate) => c.usesInMeal * 2 + c.uses;
+
+function buildCandidates(savedFoods: SavedFood[], currentDate: string, mealType: MealType) {
+  const map = new Map<string, Candidate>();
+
+  // Giorni passati, dal più recente: l'ultima volta decide porzione e valori
+  for (let i = 0; i < HISTORY_DAYS; i++) {
+    const date = shiftLocalDate(currentDate, -i);
+    const log = Storage.getDietLog(date);
+    for (const meal of MEAL_ORDER) {
+      for (const f of log.meals?.[meal] || []) {
+        if (!f?.name) continue;
+        const key = normalizeText(f.name);
+        let c = map.get(key);
+        if (!c) {
+          c = {
+            key,
+            source: {
+              name: f.name,
+              portion: f.portion || '1 porzione',
+              calories: Number(f.calories) || 0,
+              protein: Number(f.protein) || 0,
+              carbs: Number(f.carbs) || 0,
+              fat: Number(f.fat) || 0
+            },
+            uses: 0,
+            usesInMeal: 0,
+            lastDate: date
+          };
+          map.set(key, c);
+        }
+        c.uses++;
+        if (meal === mealType) c.usesInMeal++;
+      }
+    }
+  }
+
+  for (const s of savedFoods) {
+    const key = normalizeText(s.name);
+    const existing = map.get(key);
+    if (existing) {
+      existing.saved = existing.saved ?? s;
+    } else {
+      map.set(key, {
+        key,
+        source: {
+          name: s.name,
+          portion: s.defaultPortion || '1 porzione',
+          calories: Number(s.calories) || 0,
+          protein: Number(s.protein) || 0,
+          carbs: Number(s.carbs) || 0,
+          fat: Number(s.fat) || 0
+        },
+        saved: s,
+        uses: 0,
+        usesInMeal: 0
+      });
+    }
+  }
+
+  const all = [...map.values()];
+  const recent = all
+    .filter((c) => c.uses > 0)
+    .sort((a, b) => score(b) - score(a) || (b.lastDate || '').localeCompare(a.lastDate || ''))
+    .slice(0, TOP_RECENT);
+  const recentKeys = new Set(recent.map((c) => c.key));
+  // Preferiti nell'ordine in cui sono salvati, senza ripetere quelli già in cima
+  const seen = new Set<string>();
+  const favorites: Candidate[] = [];
+  for (const s of savedFoods) {
+    const c = map.get(normalizeText(s.name));
+    if (!c || recentKeys.has(c.key) || seen.has(c.key)) continue;
+    seen.add(c.key);
+    favorites.push(c);
+  }
+
+  return { all, recent, favorites };
+}
+
+type View = 'list' | 'custom' | 'detail';
 
 export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   mealType,
+  currentDate,
   savedFoods,
   onAddFood,
+  onDeleteSavedFood,
   onClose
 }) => {
-  const [activeTab, setActiveTab] = useState<'favorites' | 'custom'>('favorites');
-  const [search, setSearch] = useState<string>('');
+  const [view, setView] = useState<View>('list');
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<Candidate | null>(null);
+  const [mult, setMult] = useState(1);
+  const [saveSelected, setSaveSelected] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Custom food inputs
-  const [name, setName] = useState<string>('');
-  const [portion, setPortion] = useState<string>('');
-  const [calories, setCalories] = useState<string>('');
-  const [protein, setProtein] = useState<string>('');
-  const [carbs, setCarbs] = useState<string>('');
-  const [fat, setFat] = useState<string>('');
-  const [saveToFavorites, setSaveToFavorites] = useState<boolean>(true);
+  // Cosa è stato aggiunto finché il foglio è aperto
+  const [added, setAdded] = useState<{ count: number; kcal: number }>({ count: 0, kcal: 0 });
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const triggerHaptic = (ms = 10) => {
-    try {
-      if ('vibrate' in navigator) navigator.vibrate(ms);
-    } catch {}
+  // "Al volo"
+  const [name, setName] = useState('');
+  const [portion, setPortion] = useState('');
+  const [calories, setCalories] = useState('');
+  const [protein, setProtein] = useState('');
+  const [carbs, setCarbs] = useState('');
+  const [fat, setFat] = useState('');
+  const [saveToFavorites, setSaveToFavorites] = useState(true);
+
+  // I giorni passati si rileggono solo all'apertura, quando cambiano i preferiti
+  // e dopo ogni aggiunta (così "I più usati" resta aggiornato)
+  const { all, recent, favorites } = useMemo(
+    () => buildCandidates(savedFoods, currentDate, mealType),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savedFoods, currentDate, mealType, added.count]
+  );
+
+  const query = normalizeText(search);
+  const results = useMemo(() => {
+    if (!query) return [];
+    return all
+      .filter((c) => matchesQuery(c.source.name, query))
+      .sort((a, b) => {
+        const aStart = normalizeText(a.source.name).startsWith(query) ? 1 : 0;
+        const bStart = normalizeText(b.source.name).startsWith(query) ? 1 : 0;
+        return (
+          bStart - aStart ||
+          score(b) - score(a) ||
+          (b.saved ? 1 : 0) - (a.saved ? 1 : 0) ||
+          a.source.name.localeCompare(b.source.name, 'it')
+        );
+      });
+  }, [all, query]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   };
 
-  const filteredSavedFoods = savedFoods.filter(f =>
-    f.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const addFood = (food: FoodItem, save: boolean) => {
+    haptic(15);
+    onAddFood(mealType, food, save);
+    setAdded((a) => ({ count: a.count + 1, kcal: a.kcal + food.calories }));
+    setSearch('');
+    showToast(`Aggiunto: ${food.name} (${food.portion})`);
+  };
+
+  const quickAdd = (c: Candidate) => addFood(toFoodItem(c.source), false);
+
+  const openDetail = (c: Candidate) => {
+    haptic(8);
+    setSelected(c);
+    setMult(splitPortion(c.source.portion).mult);
+    setSaveSelected(false);
+    setConfirmDelete(false);
+    setView('detail');
+  };
+
+  const backToList = () => {
+    setView('list');
+    setSelected(null);
+  };
+
+  const detailResult = selected ? applyPortion(selected.source, mult > 0 ? mult : 1) : null;
+
+  const addSelected = () => {
+    if (!selected || !detailResult || !(mult > 0)) return;
+    addFood(toFoodItem(detailResult), saveSelected && !selected.saved);
+    backToList();
+  };
+
+  const deleteSelectedFavorite = () => {
+    if (!selected?.saved || !onDeleteSavedFood) return;
+    if (!confirmDelete) {
+      haptic(8);
+      setConfirmDelete(true);
+      return;
+    }
+    haptic(12);
+    onDeleteSavedFood(selected.saved.id);
+    showToast(`${selected.source.name} tolto dai preferiti`);
+    backToList();
+  };
+
+  // --- "Al volo" ---
+  const p = parseDecimal(protein) ?? 0;
+  const c = parseDecimal(carbs) ?? 0;
+  const f = parseDecimal(fat) ?? 0;
+  const kcalTyped = parseDecimal(calories);
+  const kcalEstimate = kcalFromMacros(p, c, f);
+  const customKcal = kcalTyped ?? kcalEstimate;
+  const customValid = customKcal > 0 || p > 0 || c > 0 || f > 0;
+
+  const openCustom = (prefillName: string) => {
+    haptic(8);
+    setName(prefillName);
+    setView('custom');
+  };
 
   const handleAddCustom = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-
-    triggerHaptic(15);
-    const food: FoodItem = {
-      id: 'food_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      name: name.trim(),
+    if (!customValid) return;
+    const trimmed = name.trim();
+    const food = toFoodItem({
+      name: trimmed || 'Alimento veloce',
       portion: portion.trim() || '1 porzione',
-      calories: Math.round(parseFloat(calories) || 0),
-      protein: Math.round((parseFloat(protein) || 0) * 10) / 10,
-      carbs: Math.round((parseFloat(carbs) || 0) * 10) / 10,
-      fat: Math.round((parseFloat(fat) || 0) * 10) / 10
-    };
-
-    onAddFood(mealType, food, saveToFavorites);
-    onClose();
+      calories: roundKcal(customKcal),
+      protein: roundMacro(p),
+      carbs: roundMacro(c),
+      fat: roundMacro(f)
+    });
+    addFood(food, saveToFavorites && !!trimmed);
+    setName('');
+    setPortion('');
+    setCalories('');
+    setProtein('');
+    setCarbs('');
+    setFat('');
+    setSearch('');
+    setView('list');
   };
 
-  const handleSelectFavorite = (saved: SavedFood) => {
-    triggerHaptic(15);
-    const food: FoodItem = {
-      id: 'food_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      name: saved.name,
-      portion: saved.defaultPortion,
-      calories: saved.calories,
-      protein: saved.protein,
-      carbs: saved.carbs,
-      fat: saved.fat
-    };
-    onAddFood(mealType, food, false);
-    onClose();
-  };
+  const numberField = (
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    color: string,
+    focus: string,
+    placeholder = '0'
+  ) => (
+    <div>
+      <label className={`text-xs font-bold block mb-1 ${color}`}>{label}</label>
+      <input
+        type="text"
+        inputMode="decimal"
+        enterKeyHint="next"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => set(sanitizeDecimalInput(e.target.value))}
+        className={`w-full h-12 px-3.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] font-bold text-white font-mono placeholder-slate-600 outline-none ${focus}`}
+      />
+    </div>
+  );
 
-  return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex flex-col justify-end">
-      <div className="bg-slate-900 border-t border-slate-800 rounded-t-[28px] max-h-[90vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-250 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)]">
-        {/* iOS Drag Handle */}
-        <div className="w-10 h-1 bg-slate-700/80 rounded-full mx-auto my-2.5" />
+  // --- Intestazione ---
+  const doneButton =
+    added.count > 0 ? (
+      <button
+        onClick={onClose}
+        className="h-10 px-4 shrink-0 rounded-full bg-emerald-500 text-slate-950 font-black text-sm flex items-center gap-1.5 active:scale-95 transition"
+      >
+        <Check className="w-4 h-4 stroke-[3]" />
+        Fatto
+      </button>
+    ) : undefined;
 
-        {/* Header */}
-        <div className="px-4 pb-3 border-b border-slate-800 flex items-center justify-between">
-          <div>
-            <h3 className="font-extrabold text-[17px] text-white tracking-tight">
-              Aggiungi a {MEAL_NAMES[mealType]}
-            </h3>
-            <p className="text-xs text-slate-400">Registra cosa hai mangiato</p>
+  const backButton = (
+    <button
+      onClick={() => { haptic(6); backToList(); }}
+      className="h-10 pl-2 pr-3.5 shrink-0 rounded-full bg-slate-800 text-slate-300 font-bold text-sm flex items-center gap-1 active:scale-95 transition"
+    >
+      <ChevronLeft className="w-4 h-4" />
+      Indietro
+    </button>
+  );
+
+  const listSubtitle =
+    added.count > 0
+      ? `${added.count} ${added.count === 1 ? 'aggiunto' : 'aggiunti'} · ${fmt(added.kcal, 0)} kcal`
+      : view === 'custom'
+        ? 'Scrivi calorie e macro a mano'
+        : 'Tocca per scegliere la quantità, + per aggiungere subito';
+
+  const row = (cand: Candidate) => (
+    <div
+      key={cand.key}
+      className="flex items-stretch bg-slate-950/70 border border-slate-800/80 rounded-2xl overflow-hidden"
+    >
+      <button
+        onClick={() => openDetail(cand)}
+        className="flex-1 min-w-0 p-3 text-left active:bg-slate-800/60 transition"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="font-bold text-sm text-white truncate">{cand.source.name}</span>
+          {cand.saved && <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />}
+        </div>
+        <div className="mt-0.5 text-xs text-slate-400 truncate">
+          <span className="text-slate-300 font-semibold">{cand.source.portion}</span>
+          {' · '}
+          <span className="text-emerald-400 font-bold">{fmt(cand.source.calories, 0)} kcal</span>
+        </div>
+        <MacroInline values={cand.source} className="block mt-0.5 text-[11px] text-slate-400" />
+      </button>
+      <button
+        onClick={() => quickAdd(cand)}
+        aria-label={`Aggiungi ${cand.source.name}`}
+        className="w-14 shrink-0 flex items-center justify-center border-l border-slate-800/80 text-emerald-400 active:bg-emerald-500/20 transition"
+      >
+        <span className="w-9 h-9 rounded-xl bg-emerald-500/15 flex items-center justify-center">
+          <Plus className="w-5 h-5 stroke-[3]" />
+        </span>
+      </button>
+    </div>
+  );
+
+  const sectionTitle = (Icon: typeof Clock, text: string) => (
+    <h4 className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
+      <Icon className="w-3.5 h-3.5" />
+      {text}
+    </h4>
+  );
+
+  let body: React.ReactNode;
+  let footer: React.ReactNode = undefined;
+
+  if (view === 'detail' && selected && detailResult) {
+    const valid = mult > 0;
+    body = (
+      <div className="p-4 space-y-4">
+        <PortionEditor key={selected.key} portion={selected.source.portion} mult={mult} onChange={setMult} />
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-slate-400">
+            Porzione: <span className="text-white">{valid ? detailResult.portion : '—'}</span>
           </div>
+          <NutritionPreview values={detailResult} dim={!valid} />
+        </div>
+
+        {!selected.saved && (
+          <label className="flex items-center gap-3 min-h-11 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={saveSelected}
+              onChange={(e) => setSaveSelected(e.target.checked)}
+              className="w-5 h-5 accent-emerald-500"
+            />
+            <span className="text-sm text-slate-300">Salva anche nei preferiti</span>
+          </label>
+        )}
+
+        {selected.saved && onDeleteSavedFood && (
           <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center active:scale-90"
+            onClick={deleteSelectedFavorite}
+            className={`w-full h-11 rounded-xl text-xs font-bold border transition active:scale-95 ${
+              confirmDelete
+                ? 'bg-rose-500/15 border-rose-500/50 text-rose-300'
+                : 'border-slate-800 text-slate-400'
+            }`}
           >
-            <X className="w-4 h-4" />
+            {confirmDelete ? 'Tocca ancora per togliere dai preferiti' : 'Togli dai preferiti'}
           </button>
-        </div>
-
-        {/* Segmented Control iOS Tab */}
-        <div className="p-3">
+        )}
+      </div>
+    );
+    footer = (
+      <button
+        disabled={!valid}
+        onClick={addSelected}
+        className="w-full h-12 rounded-2xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+      >
+        Aggiungi {MEAL_TO[mealType]}
+        {valid ? ` · ${fmt(detailResult.calories, 0)} kcal` : ''}
+      </button>
+    );
+  } else {
+    body = (
+      <div className="px-4 pb-4">
+        <div className="sticky top-0 z-10 bg-slate-900 pt-3 pb-3 space-y-3">
+          {/* Controllo a segmenti */}
           <div className="grid grid-cols-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
-            <button
-              onClick={() => { triggerHaptic(8); setActiveTab('favorites'); }}
-              className={`py-2 text-xs font-bold rounded-lg transition active:scale-95 ${
-                activeTab === 'favorites'
-                  ? 'bg-slate-850 text-white shadow-sm'
-                  : 'text-slate-400'
-              }`}
-            >
-              Frequenti ({savedFoods.length})
-            </button>
-            <button
-              onClick={() => { triggerHaptic(8); setActiveTab('custom'); }}
-              className={`py-2 text-xs font-bold rounded-lg transition active:scale-95 ${
-                activeTab === 'custom'
-                  ? 'bg-slate-850 text-white shadow-sm'
-                  : 'text-slate-400'
-              }`}
-            >
-              + Nuovo Alimento
-            </button>
+            {(
+              [
+                ['list', 'Cerca', Search],
+                ['custom', 'Al volo', Zap]
+              ] as const
+            ).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                onClick={() => { haptic(6); setView(v); }}
+                className={`h-10 text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 transition active:scale-95 ${
+                  view === v ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </button>
+            ))}
           </div>
-        </div>
 
-        {/* Tab Content */}
-        <div className="flex-1 overflow-y-auto ios-scroll px-4 pb-4">
-          {activeTab === 'favorites' ? (
-            <div className="space-y-3">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                <input
-                  type="text"
-                  placeholder="Cerca alimento (pollo, riso, uova)..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="space-y-2 max-h-[50vh] overflow-y-auto ios-scroll pr-1">
-                {filteredSavedFoods.map((food) => (
-                  <button
-                    key={food.id}
-                    onClick={() => handleSelectFavorite(food)}
-                    className="w-full p-3 bg-slate-950/70 border border-slate-800/80 rounded-2xl flex items-center justify-between text-left active:scale-[0.98] transition"
-                  >
-                    <div>
-                      <div className="font-bold text-sm text-white">
-                        {food.name}
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400">
-                        <span className="text-slate-300 font-semibold">{food.defaultPortion}</span>
-                        <span>•</span>
-                        <span className="text-emerald-400 font-bold">{food.calories} kcal</span>
-                      </div>
-                      <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-400">
-                        <span>P: <strong className="text-slate-300">{food.protein}g</strong></span>
-                        <span>C: <strong className="text-slate-300">{food.carbs}g</strong></span>
-                        <span>F: <strong className="text-slate-300">{food.fat}g</strong></span>
-                      </div>
-                    </div>
-                    <div className="w-8 h-8 rounded-xl bg-slate-800 text-slate-400 flex items-center justify-center">
-                      <Plus className="w-4 h-4 stroke-[3]" />
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleAddCustom} className="space-y-3.5">
-              <div>
-                <label className="text-xs font-bold text-slate-400 block mb-1">
-                  Nome Alimento *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Es. Pasta con salmone"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] text-white outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-400 block mb-1">
-                  Porzione / Quantità (opzionale)
-                </label>
-                <input
-                  type="text"
-                  placeholder="Es. 150g, 1 piatto"
-                  value={portion}
-                  onChange={(e) => setPortion(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] text-white outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-emerald-400 block mb-1">
-                    Calorie (kcal) *
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    step="1"
-                    min="0"
-                    required
-                    placeholder="450"
-                    value={calories}
-                    onChange={(e) => setCalories(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-sky-400 block mb-1">
-                    Proteine (g)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="0.5"
-                    min="0"
-                    placeholder="0"
-                    value={protein}
-                    onChange={(e) => setProtein(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-sky-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-amber-400 block mb-1">
-                    Carboidrati (g)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="0.5"
-                    min="0"
-                    placeholder="0"
-                    value={carbs}
-                    onChange={(e) => setCarbs(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-amber-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-rose-400 block mb-1">
-                    Grassi (g)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="0.5"
-                    min="0"
-                    placeholder="0"
-                    value={fat}
-                    onChange={(e) => setFat(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-rose-500"
-                  />
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={saveToFavorites}
-                  onChange={(e) => setSaveToFavorites(e.target.checked)}
-                  className="rounded text-emerald-500 bg-slate-950 border-slate-700 w-4 h-4"
-                />
-                <span className="text-xs text-slate-300">
-                  Salva nei preferiti per riusarlo velocemente
-                </span>
-              </label>
-
-              <div className="pt-2">
+          {view === 'list' && (
+            <div className="flex items-center gap-2 px-3 bg-slate-950 border border-slate-800 rounded-xl focus-within:border-emerald-500">
+              <Search className="w-4 h-4 text-slate-500 shrink-0" />
+              <input
+                type="text"
+                enterKeyHint="search"
+                autoCorrect="off"
+                autoCapitalize="off"
+                placeholder="Cerca (pollo, riso, uova)..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full h-11 bg-transparent text-[16px] text-white placeholder-slate-500 outline-none"
+              />
+              {search && (
                 <button
-                  type="submit"
-                  className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+                  onClick={() => setSearch('')}
+                  aria-label="Cancella ricerca"
+                  className="w-9 h-9 -mr-1.5 shrink-0 rounded-full text-slate-400 flex items-center justify-center active:bg-slate-800"
                 >
-                  Aggiungi Pasto
+                  <X className="w-4 h-4" />
                 </button>
-              </div>
-            </form>
+              )}
+            </div>
           )}
         </div>
+
+        {view === 'list' ? (
+          query ? (
+            <div className="space-y-2">
+              {results.map(row)}
+              <button
+                onClick={() => openCustom(search.trim())}
+                className="w-full min-h-12 p-3 rounded-2xl border border-dashed border-slate-700 text-sm font-bold text-emerald-400 flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+              >
+                <Zap className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {results.length === 0 ? 'Non c’è: inserisci' : 'Inserisci'} «{search.trim()}» al volo
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {recent.length > 0 && (
+                <section className="space-y-2">
+                  {sectionTitle(Clock, 'I più usati')}
+                  {recent.map(row)}
+                </section>
+              )}
+              <section className="space-y-2">
+                {sectionTitle(Star, 'Preferiti')}
+                {favorites.map(row)}
+                {favorites.length === 0 && (
+                  <p className="py-3 text-center text-xs text-slate-500">
+                    {savedFoods.length === 0
+                      ? 'Nessun preferito: usa «Al volo» con «Salva nei preferiti».'
+                      : 'I preferiti sono già tutti tra i più usati.'}
+                  </p>
+                )}
+              </section>
+            </div>
+          )
+        ) : (
+          <form id="fp-diet-custom" onSubmit={handleAddCustom} className="space-y-3.5">
+            <div>
+              <label className="text-xs font-bold text-slate-400 block mb-1">Nome</label>
+              <input
+                type="text"
+                enterKeyHint="next"
+                placeholder="Es. Pizza margherita"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full h-12 px-3.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] text-white placeholder-slate-600 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-400 block mb-1">Porzione (facoltativa)</label>
+              <input
+                type="text"
+                enterKeyHint="next"
+                placeholder="Es. 150g oppure 1 piatto"
+                value={portion}
+                onChange={(e) => setPortion(e.target.value)}
+                className="w-full h-12 px-3.5 bg-slate-950 border border-slate-800 rounded-xl text-[16px] text-white placeholder-slate-600 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {numberField(
+                'Calorie (kcal)',
+                calories,
+                setCalories,
+                'text-emerald-400',
+                'focus:border-emerald-500',
+                kcalEstimate > 0 ? `≈ ${kcalEstimate}` : '0'
+              )}
+              {numberField('Proteine (g)', protein, setProtein, 'text-sky-400', 'focus:border-sky-500')}
+              {numberField('Carboidrati (g)', carbs, setCarbs, 'text-amber-400', 'focus:border-amber-500')}
+              {numberField('Grassi (g)', fat, setFat, 'text-rose-400', 'focus:border-rose-500')}
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              {kcalTyped === null && kcalEstimate > 0
+                ? `Calorie vuote: uso quelle dei macro, circa ${kcalEstimate} kcal.`
+                : 'Va bene anche la virgola (12,5). Se lasci vuote le calorie, le calcolo dai macro.'}
+            </p>
+
+            <label className={`flex items-center gap-3 min-h-11 cursor-pointer ${name.trim() ? '' : 'opacity-50'}`}>
+              <input
+                type="checkbox"
+                checked={saveToFavorites && !!name.trim()}
+                disabled={!name.trim()}
+                onChange={(e) => setSaveToFavorites(e.target.checked)}
+                className="w-5 h-5 accent-emerald-500"
+              />
+              <span className="text-sm text-slate-300">
+                Salva nei preferiti{name.trim() ? '' : ' (serve il nome)'}
+              </span>
+            </label>
+          </form>
+        )}
       </div>
-    </div>
+    );
+    if (view === 'custom') {
+      footer = (
+        <button
+          type="submit"
+          form="fp-diet-custom"
+          disabled={!customValid}
+          className="w-full h-12 rounded-2xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+        >
+          Aggiungi {MEAL_TO[mealType]}
+          {customValid ? ` · ${fmt(customKcal, 0)} kcal` : ''}
+        </button>
+      );
+    }
+  }
+
+  const inDetail = view === 'detail' && !!selected;
+
+  return (
+    <BottomSheet
+      tall
+      title={inDetail ? selected!.source.name : `Aggiungi ${MEAL_TO[mealType]}`}
+      subtitle={inDetail ? 'Scegli la quantità' : listSubtitle}
+      onClose={onClose}
+      headerAction={inDetail ? backButton : doneButton}
+      footer={footer}
+    >
+      {body}
+      {toast && (
+        <div className="pointer-events-none fixed left-0 right-0 bottom-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] z-[70] flex justify-center px-4">
+          <div className="max-w-sm px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 text-sm font-bold shadow-xl flex items-center gap-2 animate-[fp-diet-fade_150ms_ease-out]">
+            <Check className="w-4 h-4 stroke-[3] shrink-0" />
+            <span className="truncate">{toast}</span>
+          </div>
+        </div>
+      )}
+    </BottomSheet>
   );
 };

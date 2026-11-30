@@ -224,7 +224,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, targetCalories: parseInt(e.target.value, 10) || 0 })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
               />
             </div>
 
@@ -241,7 +241,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, targetProtein: parseInt(e.target.value, 10) || 0 })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-sky-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-sky-500"
               />
             </div>
 
@@ -258,7 +258,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, targetCarbs: parseInt(e.target.value, 10) || 0 })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-amber-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-amber-500"
               />
             </div>
 
@@ -275,7 +275,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, targetFat: parseInt(e.target.value, 10) || 0 })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-rose-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-rose-500"
               />
             </div>
           </div>
@@ -293,7 +293,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) =>
                   setFormData({ ...formData, targetWaterMl: parseInt(e.target.value, 10) || 2000 })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-blue-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-blue-500"
               />
             </div>
 
@@ -314,7 +314,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     defaultRestSeconds: parseInt(e.target.value, 10) || 90
                   })
                 }
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-750 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
               />
             </div>
           </div>
@@ -376,13 +376,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="grid grid-cols-2 gap-2.5">
           <button
             onClick={handleExportBackup}
-            className="p-3.5 bg-slate-950/70 border border-slate-750 rounded-2xl flex flex-col items-center justify-center gap-2 active:scale-95 transition"
+            className="p-3.5 bg-slate-950/70 border border-slate-700 rounded-2xl flex flex-col items-center justify-center gap-2 active:scale-95 transition"
           >
             <Download className="w-5 h-5 text-emerald-400" />
             <span className="text-xs font-bold text-white">Esporta Backup</span>
           </button>
 
-          <label className="p-3.5 bg-slate-950/70 border border-slate-750 rounded-2xl flex flex-col items-center justify-center gap-2 active:scale-95 transition cursor-pointer">
+          <label className="p-3.5 bg-slate-950/70 border border-slate-700 rounded-2xl flex flex-col items-center justify-center gap-2 active:scale-95 transition cursor-pointer">
             <Upload className="w-5 h-5 text-sky-400" />
             <span className="text-xs font-bold text-white">Ripristina Backup</span>
             <input

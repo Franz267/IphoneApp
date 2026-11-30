@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitpulse-pwa-v5';
+const CACHE_NAME = 'fitpulse-pwa-v6';
 
 const STATIC_ASSETS = [
   './',

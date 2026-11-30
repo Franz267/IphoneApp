@@ -154,9 +154,9 @@ export const Storage = {
     const used = new Set<string>();
     this.getRoutines()
       .filter(r => !isFranzRoutineId(r.id))
-      .forEach(r => r.exercises.forEach(e => used.add(e.exerciseId)));
-    this.getSessions().forEach(s => s.exercises.forEach(e => used.add(e.exerciseId)));
-    this.getActiveWorkout()?.exercises.forEach(e => used.add(e.exerciseId));
+      .forEach(r => (r.exercises || []).forEach(e => used.add(e.exerciseId)));
+    this.getSessions().forEach(s => (s.exercises || []).forEach(e => used.add(e.exerciseId)));
+    (this.getActiveWorkout()?.exercises || []).forEach(e => used.add(e.exerciseId));
     const toRemove = [...franzIds].filter(id => !used.has(id));
     const removed = safeGet<string[]>(STORAGE_KEYS.EXERCISES_REMOVED, []);
     safeSet(STORAGE_KEYS.EXERCISES_REMOVED, [...new Set([...removed, ...toRemove])]);

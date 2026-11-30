@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitpulse-pwa-v10';
+const CACHE_NAME = 'fitpulse-pwa-v11';
 
 const STATIC_ASSETS = [
   './',
@@ -52,8 +52,10 @@ self.addEventListener('fetch', (event) => {
 
   if (isHTML) {
     // Network-First for HTML: ensures the user ALWAYS gets the latest build when online!
+    // no-cache: niente pagina vecchia dalla cache del browser (dura 10 minuti
+    // su GitHub Pages) che punta a file già cancellati dall'aggiornamento
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const copy = networkResponse.clone();

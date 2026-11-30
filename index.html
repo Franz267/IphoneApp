@@ -20,6 +20,21 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
+
+    <!-- Dopo un aggiornamento il telefono può tenere per qualche minuto la pagina
+         vecchia, che chiede file ormai cancellati: schermo vuoto. Se un file
+         dell'app non arriva, ricarica una volta prendendo la pagina nuova. -->
+    <script>
+      window.addEventListener('error', function (e) {
+        var t = e.target;
+        if (!t || !(t.tagName === 'SCRIPT' || (t.tagName === 'LINK' && t.rel === 'stylesheet'))) return;
+        try {
+          if (sessionStorage.getItem('fp_reload')) return;
+          sessionStorage.setItem('fp_reload', '1');
+        } catch (_) {}
+        location.replace(location.pathname + '?v=' + Date.now() + location.hash);
+      }, true);
+    </script>
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500 selection:text-white overscroll-none min-h-screen">
     <div id="app"></div>

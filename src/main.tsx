@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { ErrorScreen } from './components/ErrorScreen';
 import './index.css';
 import { initInstallPrompt, isIOS, isAndroid } from './utils/platform';
 
@@ -9,9 +10,19 @@ if (isIOS) document.documentElement.classList.add('ios');
 if (isAndroid) document.documentElement.classList.add('android');
 initInstallPrompt();
 
+// L'app è partita: il prossimo aggiornamento potrà di nuovo ricaricare da solo
+try {
+  sessionStorage.removeItem('fp_reload');
+} catch (_) {}
+if (/[?&]v=\d+/.test(window.location.search)) {
+  history.replaceState(null, '', window.location.pathname + window.location.hash);
+}
+
 ReactDOM.createRoot(document.getElementById('app')!).render(
   <React.StrictMode>
-    <App />
+    <ErrorScreen>
+      <App />
+    </ErrorScreen>
   </React.StrictMode>
 );
 

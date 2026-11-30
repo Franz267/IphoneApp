@@ -20,7 +20,7 @@ export const OwnerSheet: React.FC<OwnerSheetProps> = ({ onChoose, onLater }) => 
           onClick={() => onChoose('altro')}
           className="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm active:scale-[0.98] transition"
         >
-          Non sono Franz: parto da zero
+          Sono Giovanni: parto da zero
         </button>
         <button
           onClick={() => onChoose('franz')}

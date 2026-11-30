@@ -29,7 +29,7 @@ const STORAGE_KEYS = {
   // Segna che le schede iniziali sono già state proposte una volta:
   // prima, se ne cancellavi una, al riavvio tornavano tutte.
   ROUTINES_SEEDED: 'fitpulse_routines_seeded_v2',
-  // Di chi è il telefono: 'franz' tiene le schede del crociato, 'altro' le toglie
+  // Di chi è il telefono: 'franz' tiene le schede del crociato, 'altro' (Giovanni) le toglie
   OWNER: 'fitpulse_owner',
   // Esercizi iniziali cancellati apposta: non vanno rimessi al riavvio
   EXERCISES_REMOVED: 'fitpulse_exercises_removed'

@@ -37,7 +37,7 @@ export const OwnerSheet: React.FC<OwnerSheetProps> = ({ onChoose, onLater }) => 
         per il suo ginocchio.
       </p>
       <p>
-        Se il telefono è tuo, le togliamo e crei le tue schede. Quello che hai già fatto resta: i tuoi esercizi, le
+        Se il telefono è tuo, le togliamo insieme ai loro esercizi e crei le tue schede. Quello che hai già fatto resta: i tuoi esercizi, le
         tue schede e il tuo storico.
       </p>
       <p className="text-xs text-slate-500">

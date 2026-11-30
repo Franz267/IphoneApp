@@ -32,7 +32,8 @@ const STORAGE_KEYS = {
   // Di chi è il telefono: 'franz' tiene le schede del crociato, 'altro' (Giovanni) le toglie
   OWNER: 'fitpulse_owner',
   // Esercizi iniziali cancellati apposta: non vanno rimessi al riavvio
-  EXERCISES_REMOVED: 'fitpulse_exercises_removed'
+  EXERCISES_REMOVED: 'fitpulse_exercises_removed',
+  FRANZ_EXERCISES_CLEANED: 'fitpulse_franz_exercises_cleaned'
 };
 
 export type PhoneOwner = 'franz' | 'altro';
@@ -140,6 +141,28 @@ export const Storage = {
   removeFranzRoutines(): WorkoutRoutine[] {
     const kept = this.getRoutines().filter(r => !isFranzRoutineId(r.id));
     this.saveRoutines(kept);
+    return kept;
+  },
+
+  // Toglie gli esercizi presi dalle schede di Franz, tranne quelli che l'utente
+  // ha messo in una sua scheda o ha già fatto (lo storico resta intero).
+  // Una volta sola: dopo, l'utente può riaggiungerli a mano.
+  removeFranzExercises(): ExerciseDefinition[] {
+    const all = this.getExercises();
+    if (localStorage.getItem(STORAGE_KEYS.FRANZ_EXERCISES_CLEANED)) return all;
+    const franzIds = new Set(DEFAULT_ROUTINES.flatMap(r => r.exercises.map(e => e.exerciseId)));
+    const used = new Set<string>();
+    this.getRoutines()
+      .filter(r => !isFranzRoutineId(r.id))
+      .forEach(r => r.exercises.forEach(e => used.add(e.exerciseId)));
+    this.getSessions().forEach(s => s.exercises.forEach(e => used.add(e.exerciseId)));
+    this.getActiveWorkout()?.exercises.forEach(e => used.add(e.exerciseId));
+    const toRemove = [...franzIds].filter(id => !used.has(id));
+    const removed = safeGet<string[]>(STORAGE_KEYS.EXERCISES_REMOVED, []);
+    safeSet(STORAGE_KEYS.EXERCISES_REMOVED, [...new Set([...removed, ...toRemove])]);
+    const kept = all.filter(e => !toRemove.includes(e.id));
+    this.saveExercises(kept);
+    localStorage.setItem(STORAGE_KEYS.FRANZ_EXERCISES_CLEANED, '1');
     return kept;
   },
 

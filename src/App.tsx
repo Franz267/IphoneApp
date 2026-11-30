@@ -27,8 +27,10 @@ export default function App() {
 
   // Loaded state from LocalStorage / IndexedDB
   const [profile, setProfile] = useState<UserProfile>(() => Storage.getProfile());
+  // Su un telefono che non è di Franz, via anche gli esercizi delle sue schede
+  // (anche per chi ha già risposto alla domanda con la versione precedente)
   const [exercisesLibrary, setExercisesLibrary] = useState<ExerciseDefinition[]>(() =>
-    Storage.getExercises()
+    Storage.getOwner() === 'altro' ? Storage.removeFranzExercises() : Storage.getExercises()
   );
   const [routines, setRoutines] = useState<WorkoutRoutine[]>(() => Storage.getRoutines());
   const [sessions, setSessions] = useState<WorkoutSession[]>(() => Storage.getSessions());
@@ -47,7 +49,10 @@ export default function App() {
   const handleChooseOwner = (choice: PhoneOwner) => {
     Storage.setOwner(choice);
     setOwner(choice);
-    if (choice === 'altro') setRoutines(Storage.removeFranzRoutines());
+    if (choice === 'altro') {
+      setRoutines(Storage.removeFranzRoutines());
+      setExercisesLibrary(Storage.removeFranzExercises());
+    }
   };
 
   // Nutrition state for currently selected date

@@ -85,6 +85,9 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
 
   const triggerHaptic = (ms = 10) => haptic(ms);
 
+  // I numeri "dell'ultima volta" vengono prima da questa stessa scheda
+  const scope = { routineId: workout.routineId, title: workout.title };
+
   const restSecondsFor = (exerciseDefId: string) =>
     exercisesLibrary.find((e) => e.id === exerciseDefId)?.defaultRestSeconds || defaultRestSeconds;
 
@@ -215,21 +218,44 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     ));
   };
 
-  // Cambia esercizio (es. macchina occupata): le serie già fatte restano
+  // Cambia esercizio (es. macchina occupata). Le serie già fatte restano
+  // all'esercizio di prima: quelle che mancano passano al nuovo, con i suoi pesi.
+  // (Prima le serie fatte finivano sotto il nuovo esercizio e ne sporcavano lo storico.)
   const handleSwapExercise = (exerciseId: string, exDef: ExerciseDefinition) => {
     triggerHaptic(12);
-    const last = getLastPerformance(pastSessions, exDef.id);
-    save(workout.exercises.map(ex => {
-      if (ex.id !== exerciseId) return ex;
-      const anyDone = ex.sets.some(s => s.completed);
-      const sets = anyDone || !last
-        ? ex.sets
-        : ex.sets.map((s, i) => {
-            const p = last[Math.min(i, last.length - 1)];
-            return { ...s, weight: p.weight, reps: p.reps };
-          });
-      return { ...ex, exerciseId: exDef.id, name: exDef.name, category: exDef.category, sets };
-    }));
+    const last = getLastPerformance(pastSessions, exDef.id, scope);
+    const withLast = (sets: WorkoutSet[]) =>
+      sets.map((s, i) => {
+        const p = last ? last[Math.min(i, last.length - 1)] : null;
+        return {
+          ...s,
+          id: newId('set') + '_' + i,
+          setNumber: i + 1,
+          completed: false,
+          // Mai fatto: niente pesi presi dall'esercizio di prima, il peso lo scrivi tu
+          ...(p ? { weight: p.weight, reps: p.reps } : { weight: 0 })
+        };
+      });
+    const out: WorkoutExercise[] = [];
+    for (const ex of workout.exercises) {
+      if (ex.id !== exerciseId) { out.push(ex); continue; }
+      const done = ex.sets.filter(s => s.completed);
+      const todo = ex.sets.filter(s => !s.completed);
+      const swapped: WorkoutExercise = {
+        ...ex,
+        exerciseId: exDef.id,
+        name: exDef.name,
+        category: exDef.category,
+        sets: withLast(todo.length > 0 ? todo : [ex.sets[ex.sets.length - 1]])
+      };
+      if (done.length === 0) {
+        out.push({ ...swapped, id: ex.id });
+      } else {
+        out.push({ ...ex, sets: done.map((s, i) => ({ ...s, setNumber: i + 1 })) });
+        out.push({ ...swapped, id: newId('we') });
+      }
+    }
+    save(out);
     setSwapFor(null);
   };
 
@@ -252,7 +278,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const handleSelectExercise = (exDef: ExerciseDefinition) => {
     triggerHaptic(12);
     // Stesse serie e pesi dell'ultima volta, se l'hai già fatto
-    const last = getLastPerformance(pastSessions, exDef.id);
+    const last = getLastPerformance(pastSessions, exDef.id, scope);
     const sets: WorkoutSet[] = last
       ? last.map((s, i) => ({ id: newId('set') + '_' + i, setNumber: i + 1, weight: s.weight, reps: s.reps, completed: false }))
       : [{ id: newId('set'), setNumber: 1, weight: 20, reps: 10, completed: false }];
@@ -383,7 +409,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
           </div>
         ) : (
           workout.exercises.map((exercise) => {
-            const lastSession = getLastSessionFor(pastSessions, exercise.exerciseId);
+            const lastSession = getLastSessionFor(pastSessions, exercise.exerciseId, scope);
             const last = lastSession ? lastSession.sets : null;
             const top = topOfRange(exercise.targetReps);
             const suggestIncrease = shouldIncreaseWeight(last, exercise.targetReps, exercise.sets.length);
@@ -422,9 +448,15 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                 {/* Cosa hai fatto l'ultima volta, serie per serie */}
                 {lastSession ? (
                   <div className="mb-2.5 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      <History className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Ultima volta · {formatShortDate(lastSession.date)}</span>
+                    <div className="flex items-start gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <History className={`w-3.5 h-3.5 shrink-0 ${lastSession.sameRoutine || !workout.routineId ? 'text-emerald-400' : 'text-amber-400'}`} />
+                      <span>
+                        {lastSession.sameRoutine
+                          ? <>Ultima volta in questa scheda · {formatShortDate(lastSession.date)}</>
+                          : workout.routineId
+                            ? <>Mai fatto in questa scheda · <span className="normal-case">l'ultima volta in "{lastSession.title}"</span>, {formatShortDate(lastSession.date)}</>
+                            : <>Ultima volta · {formatShortDate(lastSession.date)} · <span className="normal-case">"{lastSession.title}"</span></>}
+                      </span>
                     </div>
                     <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                       {lastSession.sets.map((s, i) => (

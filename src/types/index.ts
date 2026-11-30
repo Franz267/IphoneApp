@@ -39,6 +39,7 @@ export interface WorkoutSession {
   id: string;
   date: string; // ISO string or YYYY-MM-DD
   title: string;
+  routineId?: string; // la scheda da cui è partito (assente negli allenamenti liberi e in quelli vecchi)
   startTime: number; // timestamp
   endTime?: number;
   durationSeconds: number;

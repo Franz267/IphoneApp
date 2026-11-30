@@ -2,18 +2,49 @@ import { WorkoutSet, WorkoutSession } from '../types';
 
 // Le serie fatte l'ultima volta per un esercizio (gli allenamenti sono
 // salvati dal più recente al più vecchio).
-export function getLastPerformance(sessions: WorkoutSession[], exerciseId: string): WorkoutSet[] | null {
-  return getLastSessionFor(sessions, exerciseId)?.sets ?? null;
+// Se l'allenamento viene da una scheda, prima si cerca nelle volte precedenti
+// di QUELLA scheda; solo se lì l'esercizio non c'è mai stato si guarda altrove.
+export interface WorkoutScope {
+  routineId?: string;
+  title?: string;
 }
 
-// Come sopra, con la data di quell'allenamento (per "Ultima volta · 28 nov")
-export function getLastSessionFor(sessions: WorkoutSession[], exerciseId: string): { date: string; sets: WorkoutSet[] } | null {
-  for (const sess of sessions) {
-    for (const ex of sess.exercises) {
-      if (ex.exerciseId !== exerciseId) continue;
-      const done = ex.sets.filter((s) => s.completed);
-      if (done.length > 0) return { date: sess.date, sets: done };
+export function getLastPerformance(sessions: WorkoutSession[], exerciseId: string, scope?: WorkoutScope): WorkoutSet[] | null {
+  return getLastSessionFor(sessions, exerciseId, scope)?.sets ?? null;
+}
+
+function isSameRoutine(sess: WorkoutSession, scope: WorkoutScope): boolean {
+  if (!scope.routineId) return false;
+  if (sess.routineId) return sess.routineId === scope.routineId;
+  // Allenamenti salvati prima che ci fosse routineId: si riconoscono dal nome della scheda
+  return !!scope.title && sess.title === scope.title;
+}
+
+function doneSetsIn(sess: WorkoutSession, exerciseId: string): WorkoutSet[] | null {
+  for (const ex of sess.exercises) {
+    if (ex.exerciseId !== exerciseId) continue;
+    const done = ex.sets.filter((s) => s.completed);
+    if (done.length > 0) return done;
+  }
+  return null;
+}
+
+// Con la data e il nome di quell'allenamento (per "Ultima volta in questa scheda · 28 nov")
+export function getLastSessionFor(
+  sessions: WorkoutSession[],
+  exerciseId: string,
+  scope?: WorkoutScope
+): { date: string; title: string; sets: WorkoutSet[]; sameRoutine: boolean } | null {
+  if (scope?.routineId) {
+    for (const sess of sessions) {
+      if (!isSameRoutine(sess, scope)) continue;
+      const done = doneSetsIn(sess, exerciseId);
+      if (done) return { date: sess.date, title: sess.title, sets: done, sameRoutine: true };
     }
+  }
+  for (const sess of sessions) {
+    const done = doneSetsIn(sess, exerciseId);
+    if (done) return { date: sess.date, title: sess.title, sets: done, sameRoutine: false };
   }
   return null;
 }

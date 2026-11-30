@@ -108,8 +108,9 @@ export default function App() {
     const initialExercises = routine.exercises.map((re) => {
       const exDef = exercisesLibrary.find((e) => e.id === re.exerciseId);
       const setsCount = re.targetSets || 3;
-      // Si riparte dai pesi dell'ultima volta; se è la prima, da quelli della scheda
-      const last = getLastPerformance(sessions, re.exerciseId);
+      // Si riparte dai pesi dell'ultima volta di questa scheda (o dello stesso esercizio
+      // altrove); se è la prima volta, da quelli scritti nella scheda
+      const last = getLastPerformance(sessions, re.exerciseId, { routineId: routine.id, title: routine.name });
       const sets = Array.from({ length: setsCount }, (_, i) => {
         const prev = last ? last[Math.min(i, last.length - 1)] : null;
         return {
@@ -135,6 +136,7 @@ export default function App() {
       id: 'ws_' + Date.now(),
       date: new Date().toISOString(),
       title: routine.name,
+      routineId: routine.id,
       startTime: Date.now(),
       durationSeconds: 0,
       exercises: initialExercises,

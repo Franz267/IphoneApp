@@ -18,7 +18,15 @@ export const restPushEnabled = () =>
 const keyBytes = (b64: string) =>
   Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
-async function subscription(): Promise<PushSubscription> {
+// La prima iscrizione può metterci mezzo minuto: chi la chiede intanto aspetta la stessa,
+// perché due in parallelo si annullano a vicenda
+let inFlight: Promise<PushSubscription> | null = null;
+function subscription(): Promise<PushSubscription> {
+  inFlight ??= subscribe().finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+async function subscribe(): Promise<PushSubscription> {
   const reg = await navigator.serviceWorker.ready;
   return (
     (await reg.pushManager.getSubscription()) ??

@@ -112,6 +112,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const [restPush, setRestPush] = useState(restPushEnabled);
+  const [restPushBusy, setRestPushBusy] = useState(false);
   const [restPushNote, setRestPushNote] = useState<string | null>(null);
   const handleToggleRestPush = async (on: boolean) => {
     triggerHaptic(8);
@@ -121,7 +122,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       setRestPush(false);
       return;
     }
+    setRestPushBusy(true);
     const res = await enableRestPush();
+    setRestPushBusy(false);
     setRestPush(res === 'ok');
     if (res === 'denied') setRestPushNote('Permesso negato: riattivalo dalle Impostazioni del telefono, alla voce Notifiche.');
     if (res === 'failed') setRestPushNote('Non riuscito: controlla internet e riprova.');
@@ -360,13 +363,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </span>
                 <input
                   type="checkbox"
-                  checked={restPush}
+                  checked={restPush || restPushBusy}
+                  disabled={restPushBusy}
                   onChange={(e) => handleToggleRestPush(e.target.checked)}
-                  className="w-5 h-5 accent-emerald-500"
+                  className="w-5 h-5 accent-emerald-500 disabled:opacity-40"
                 />
               </label>
               <p className="text-[11px] text-slate-400 mt-1.5">
-                {restPushNote ?? 'Ti avvisa anche a schermo bloccato. Serve internet; pesi ed esercizi restano sul telefono.'}
+                {restPushBusy ? 'Attivazione in corso: la prima volta può volerci mezzo minuto…' : restPushNote ?? 'Ti avvisa anche a schermo bloccato. Serve internet; pesi ed esercizi restano sul telefono.'}
               </p>
             </div>
           )}

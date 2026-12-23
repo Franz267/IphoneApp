@@ -4,6 +4,6 @@
   "compatibility_date": "2026-10-01",
   "durable_objects": { "bindings": [{ "name": "REST", "class_name": "Rest" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rest"] }],
-  "vars": { "ORIGIN": "https://franz267.github.io", "VAPID_PUBLIC_KEY": "" }
+  "vars": { "ORIGIN": "https://franz267.github.io", "VAPID_PUBLIC_KEY": "BHqI5UUEHxhgY-hXBLGSmji7NlZhXsgs7lyxWIuORozgAz7PlC-0KX0Hu9Bh91YC01r_03_c18bvHdEPilBrKnI" }
   // Segreto da impostare con: npx wrangler secret put VAPID_PRIVATE_KEY
 }

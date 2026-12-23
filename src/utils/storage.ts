@@ -33,7 +33,10 @@ const STORAGE_KEYS = {
   OWNER: 'fitpulse_owner',
   // Esercizi iniziali cancellati apposta: non vanno rimessi al riavvio
   EXERCISES_REMOVED: 'fitpulse_exercises_removed',
-  FRANZ_EXERCISES_CLEANED: 'fitpulse_franz_exercises_cleaned'
+  FRANZ_EXERCISES_CLEANED: 'fitpulse_franz_exercises_cleaned',
+  // Quando è stato salvato l'ultimo backup, e fino a quando non riproporlo
+  LAST_BACKUP: 'fitpulse_last_backup',
+  BACKUP_SNOOZE: 'fitpulse_backup_snooze'
 };
 
 export type PhoneOwner = 'franz' | 'altro';
@@ -267,7 +270,9 @@ export const Storage = {
       activeWorkout: this.getActiveWorkout(),
       dietLogs: this.getAllDietLogs(),
       savedFoods: this.getSavedFoods(),
-      weightRecords: this.getWeightRecords()
+      weightRecords: this.getWeightRecords(),
+      removedExercises: safeGet<string[]>(STORAGE_KEYS.EXERCISES_REMOVED, []),
+      owner: this.getOwner()
     };
   },
 
@@ -275,6 +280,12 @@ export const Storage = {
     try {
       if (!backup || !backup.version) return false;
       if (backup.profile) this.saveProfile(backup.profile);
+      // Prima degli esercizi: quelli cancellati apposta non devono tornare
+      if (backup.removedExercises) safeSet(STORAGE_KEYS.EXERCISES_REMOVED, backup.removedExercises);
+      if (backup.owner) {
+        this.setOwner(backup.owner);
+        if (backup.owner === 'altro') localStorage.setItem(STORAGE_KEYS.FRANZ_EXERCISES_CLEANED, '1');
+      }
       if (backup.routines) {
         this.saveRoutines(backup.routines);
         localStorage.setItem(STORAGE_KEYS.ROUTINES_SEEDED, '1');
@@ -283,6 +294,9 @@ export const Storage = {
       if (backup.workoutSessions) this.saveSessions(backup.workoutSessions);
       if (backup.activeWorkout !== undefined) this.saveActiveWorkout(backup.activeWorkout);
       if (backup.savedFoods) this.saveSavedFoods(backup.savedFoods);
+      // Quello che c'è nel file è già al sicuro: niente promemoria subito dopo
+      const exportedAt = Date.parse(backup.exportedAt);
+      if (exportedAt) safeSet(STORAGE_KEYS.LAST_BACKUP, exportedAt);
       if (backup.weightRecords) safeSet(STORAGE_KEYS.WEIGHT_RECORDS, backup.weightRecords);
 
       if (backup.dietLogs) {
@@ -297,11 +311,25 @@ export const Storage = {
     }
   },
 
-  async exportBackupToFile(): Promise<void> {
+  async exportBackupToFile(): Promise<boolean> {
     const backup = this.createBackup();
     const jsonStr = JSON.stringify(backup, null, 2);
     const fileName = `fitpulse-backup-${localDateStr()}.json`;
-    await shareOrDownloadFile(fileName, jsonStr);
+    const saved = await shareOrDownloadFile(fileName, jsonStr);
+    if (saved) safeSet(STORAGE_KEYS.LAST_BACKUP, Date.now());
+    return saved;
+  },
+
+  // I dati stanno solo sul telefono: dopo 6 allenamenti senza backup lo si ricorda.
+  // Risponde quanti allenamenti sono scoperti, o 0 se non c'è da dire niente.
+  sessionsToBackup(sessions: WorkoutSession[]): number {
+    if (Date.now() < safeGet<number>(STORAGE_KEYS.BACKUP_SNOOZE, 0)) return 0;
+    const last = safeGet<number>(STORAGE_KEYS.LAST_BACKUP, 0);
+    const uncovered = sessions.filter(s => (s.endTime ?? s.startTime) > last).length;
+    return uncovered >= 6 ? uncovered : 0;
+  },
+  snoozeBackup(): void {
+    safeSet(STORAGE_KEYS.BACKUP_SNOOZE, Date.now() + 7 * 24 * 60 * 60 * 1000);
   },
 
   resetAllData(): void {

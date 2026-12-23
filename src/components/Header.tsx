@@ -4,9 +4,10 @@ import { Dumbbell, WifiOff } from 'lucide-react';
 interface HeaderProps {
   activeTab: 'workout' | 'diet' | 'history' | 'settings';
   hasActiveWorkout: boolean;
+  restTimer?: React.ReactNode; // recupero in corso, con l'allenamento ridotto
 }
 
-export const Header: React.FC<HeaderProps> = ({ activeTab, hasActiveWorkout }) => {
+export const Header: React.FC<HeaderProps> = ({ hasActiveWorkout, restTimer }) => {
   return (
     <header className="sticky top-0 z-30 ios-glass border-b border-slate-800/80 shadow-xl transition-all">
       {/* Spazio per la barra di stato: su iPhone evita orologio, batteria e Dynamic Island */}
@@ -28,7 +29,8 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, hasActiveWorkout }) =
         </div>
 
         <div className="flex items-center gap-2">
-          {hasActiveWorkout && (
+          {restTimer}
+          {hasActiveWorkout && !restTimer && (
             <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1 rounded-full animate-pulse">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               Live

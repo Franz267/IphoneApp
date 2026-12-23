@@ -31,7 +31,8 @@ export function buildRoutineShareLink(routine: WorkoutRoutine, library: Exercise
   const payload: SharedRoutinePayload = {
     v: 1,
     routine,
-    exercises: library.filter((e) => ids.has(e.id))
+    // Gli appunti sugli esercizi sono personali: non partono con la scheda
+    exercises: library.filter((e) => ids.has(e.id)).map(({ note: _note, ...e }) => e)
   };
   const base = window.location.origin + window.location.pathname;
   return `${base}#${HASH_KEY}${toBase64Url(JSON.stringify(payload))}`;
@@ -82,17 +83,18 @@ export async function shareLink(title: string, text: string, url: string): Promi
 
 // Il backup come file: su telefono si apre il pannello di condivisione
 // (salvalo su Drive, mandalo su WhatsApp...), altrimenti si scarica.
-export async function shareOrDownloadFile(fileName: string, content: string, mime = 'application/json'): Promise<void> {
+// Risponde false se chi usa il telefono ha chiuso il pannello senza salvare.
+export async function shareOrDownloadFile(fileName: string, content: string, mime = 'application/json'): Promise<boolean> {
   const blob = new Blob([content], { type: mime });
   try {
     const file = new File([blob], fileName, { type: mime });
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     if (nav.canShare && nav.canShare({ files: [file] }) && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
       await nav.share({ files: [file], title: fileName });
-      return;
+      return true;
     }
   } catch (e) {
-    if ((e as Error)?.name === 'AbortError') return;
+    if ((e as Error)?.name === 'AbortError') return false;
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -102,4 +104,5 @@ export async function shareOrDownloadFile(fileName: string, content: string, mim
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 }

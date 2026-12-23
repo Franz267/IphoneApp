@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { localDateStr } from './utils/date';
 import { getLastPerformance, newId } from './utils/workoutHelpers';
+import { getLastSessionOfRoutine, getNewRecords } from './utils/insights';
 import { clearLocationHash, readRoutineFromLocationHash, SharedRoutinePayload } from './utils/share';
 import { isFranzRoutineId, PhoneOwner, Storage } from './utils/storage';
 import {
@@ -21,6 +22,8 @@ import { DietTab } from './components/DietTab/DietTab';
 import { HistoryTab } from './components/HistoryTab/HistoryTab';
 import { SettingsTab } from './components/SettingsTab/SettingsTab';
 import { OwnerSheet } from './components/OwnerSheet';
+import { RestTimerOverlay, RestTimerState, startRest } from './components/WorkoutTab/RestTimerOverlay';
+import { WorkoutSummary, WorkoutSummarySheet } from './components/WorkoutTab/WorkoutSummarySheet';
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('workout');
@@ -62,6 +65,11 @@ export default function App() {
 
   // Allenamento aperto a tutto schermo o ridotto (per guardare Dieta/Storico nel frattempo)
   const [workoutOpen, setWorkoutOpen] = useState<boolean>(() => Storage.getActiveWorkout() !== null);
+
+  // Recupero tra le serie: sta qui per continuare anche con l'allenamento ridotto
+  const [rest, setRest] = useState<RestTimerState | null>(null);
+  // Riepilogo mostrato dopo "Termina"
+  const [summary, setSummary] = useState<WorkoutSummary | null>(null);
 
   // Scheda ricevuta da un amico tramite link
   useEffect(() => {
@@ -169,8 +177,15 @@ export default function App() {
   };
 
   const handleFinishActiveWorkout = (completedWorkout: WorkoutSession) => {
+    const { routineId, title } = completedWorkout;
+    setSummary({
+      session: completedWorkout,
+      records: getNewRecords(completedWorkout, sessions),
+      previous: routineId ? getLastSessionOfRoutine(sessions, { id: routineId, name: title, exercises: [] }) : null
+    });
     const updatedSessions = Storage.addSession(completedWorkout);
     setSessions(updatedSessions);
+    setRest(null);
     setActiveWorkout(null);
     setWorkoutOpen(false);
     setCurrentTab('history');
@@ -192,6 +207,7 @@ export default function App() {
       : "Scartare l'allenamento?";
     if (!confirm(msg)) return;
     setDiscarded({ ...activeWorkout, durationSeconds: Math.floor((Date.now() - activeWorkout.startTime) / 1000) });
+    setRest(null);
     setActiveWorkout(null);
     setWorkoutOpen(false);
   };
@@ -282,6 +298,12 @@ export default function App() {
     setSessions(sess);
   };
 
+  const handleSaveExerciseNote = (id: string, note: string) => {
+    const lib = exercisesLibrary.map(e => (e.id === id ? { ...e, note: note.trim() || undefined } : e));
+    Storage.saveExercises(lib);
+    setExercisesLibrary(lib);
+  };
+
   const handleDeleteExerciseDef = (id: string) => {
     const lib = exercisesLibrary.filter(e => e.id !== id);
     Storage.saveExercises(lib);
@@ -296,6 +318,12 @@ export default function App() {
   // History & Weight actions
   const handleDeleteSession = (id: string) => {
     const updated = Storage.deleteSession(id);
+    setSessions(updated);
+  };
+
+  const handleUpdateSession = (session: WorkoutSession) => {
+    const updated = sessions.map(s => (s.id === session.id ? session : s));
+    Storage.saveSessions(updated);
     setSessions(updated);
   };
 
@@ -332,6 +360,8 @@ export default function App() {
 
   // Restore action
   const handleDataRestored = () => {
+    setOwner(Storage.getOwner());
+    setRest(null);
     setProfile(Storage.getProfile());
     setExercisesLibrary(Storage.getExercises());
     setRoutines(Storage.getRoutines());
@@ -346,7 +376,21 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans select-none safe-top safe-bottom">
       {/* Top Header */}
-      <Header activeTab={currentTab} hasActiveWorkout={activeWorkout !== null} />
+      <Header
+        activeTab={currentTab}
+        hasActiveWorkout={activeWorkout !== null}
+        restTimer={activeWorkout && !workoutOpen && rest ? (
+          <RestTimerOverlay
+            key={rest.runId}
+            compact
+            rest={rest}
+            soundEnabled={profile.soundEnabled}
+            onChange={setRest}
+            onClose={() => setRest(null)}
+            onOpen={() => setWorkoutOpen(true)}
+          />
+        ) : undefined}
+      />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-md w-full mx-auto px-4 pt-4">
@@ -389,6 +433,7 @@ export default function App() {
             exercisesLibrary={exercisesLibrary}
             weightRecords={weightRecords}
             onDeleteSession={handleDeleteSession}
+            onUpdateSession={handleUpdateSession}
             onAddWeightRecord={handleAddWeightRecord}
           />
         )}
@@ -416,8 +461,21 @@ export default function App() {
           onCancelWorkout={handleCancelActiveWorkout}
           onAddNewExerciseToLibrary={handleAddNewExercise}
           onRenameExercise={handleRenameExercise}
+          onSaveExerciseNote={handleSaveExerciseNote}
+          onStartRest={(seconds) => setRest(startRest(seconds))}
+          restTimer={rest && (
+            <RestTimerOverlay
+              key={rest.runId}
+              rest={rest}
+              soundEnabled={profile.soundEnabled}
+              onChange={setRest}
+              onClose={() => setRest(null)}
+            />
+          )}
         />
       )}
+
+      {summary && <WorkoutSummarySheet summary={summary} onClose={() => setSummary(null)} />}
 
       {/* Avviso dopo aver scartato un allenamento, con "Ripristina" */}
       {discarded && !activeWorkout && (

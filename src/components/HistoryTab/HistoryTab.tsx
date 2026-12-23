@@ -8,18 +8,23 @@ import {
   ChevronDown,
   ChevronUp,
   Scale,
-  ChevronRight
+  ChevronRight,
+  Pencil
 } from 'lucide-react';
 import { ExerciseDefinition, WeightRecord, WorkoutSession } from '../../types';
 import { ExerciseHistoryEntry, formatKg, formatShortDate, getExerciseHistory } from '../../utils/workoutHelpers';
 import { haptic } from '../../utils/platform';
 import { DeltaBadge, ExerciseProgressSheet } from '../ExerciseProgressSheet';
+import { NumberField } from '../NumberField';
+import { EditSessionSheet } from './EditSessionSheet';
+import { WeightChart } from './WeightChart';
 
 interface HistoryTabProps {
   sessions: WorkoutSession[];
   exercisesLibrary: ExerciseDefinition[];
   weightRecords: WeightRecord[];
   onDeleteSession: (id: string) => void;
+  onUpdateSession: (session: WorkoutSession) => void;
   onAddWeightRecord: (weight: number) => void;
 }
 
@@ -28,11 +33,13 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   exercisesLibrary,
   weightRecords,
   onDeleteSession,
+  onUpdateSession,
   onAddWeightRecord
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'workouts' | 'prs' | 'weight'>('workouts');
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const [inputWeight, setInputWeight] = useState<string>('');
+  const [inputWeight, setInputWeight] = useState<number>(0);
+  const [editingSession, setEditingSession] = useState<WorkoutSession | null>(null);
 
   const triggerHaptic = (ms = 10) => {
     try {
@@ -81,11 +88,13 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
   const handleSaveWeight = (e: React.FormEvent) => {
     e.preventDefault();
-    const w = parseFloat(inputWeight);
+    const w = inputWeight;
     if (w > 20 && w < 300) {
       triggerHaptic(15);
       onAddWeightRecord(w);
-      setInputWeight('');
+      setInputWeight(0);
+      // Il campo si aggiorna da fuori solo se non è attivo: così si chiude anche la tastiera
+      (document.activeElement as HTMLElement | null)?.blur();
     }
   };
 
@@ -221,6 +230,13 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                         </div>
                       );
                     })}
+                    <button
+                      onClick={() => { haptic(8); setEditingSession(sess); }}
+                      className="w-full py-2.5 rounded-xl bg-slate-800 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Correggi pesi e ripetizioni
+                    </button>
                   </div>
                 )}
               </div>
@@ -298,15 +314,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               <Scale className="w-5 h-5" />
             </div>
             <div className="flex-1">
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="30"
-                max="300"
-                placeholder="Es. 74.5 kg"
+              <NumberField
+                placeholder="Es. 74,5 kg"
+                aria-label="Peso in kg"
                 value={inputWeight}
-                onChange={(e) => setInputWeight(e.target.value)}
+                onValueChange={setInputWeight}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
               />
             </div>
@@ -323,7 +335,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               <div>
                 <span className="text-xs text-slate-400">Ultimo peso registrato</span>
                 <div className="text-2xl font-black font-mono text-white mt-0.5">
-                  {latestWeight.weightKg} kg
+                  {formatKg(latestWeight.weightKg)} kg
                 </div>
               </div>
               <span className="text-xs text-slate-400 font-mono">
@@ -331,6 +343,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               </span>
             </div>
           )}
+
+          <WeightChart records={weightRecords} />
 
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
@@ -349,12 +363,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   })}
                 </span>
                 <span className="font-mono font-bold text-sm text-emerald-400">
-                  {r.weightKg} kg
+                  {formatKg(r.weightKg)} kg
                 </span>
               </div>
             ))}
           </div>
         </div>
+      )}
+      {editingSession && (
+        <EditSessionSheet
+          session={editingSession}
+          onSave={onUpdateSession}
+          onClose={() => setEditingSession(null)}
+        />
       )}
       {progressFor && (
         <ExerciseProgressSheet

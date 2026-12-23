@@ -1,31 +1,52 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { haptic } from '../../utils/platform';
-import { Play, Pause, X, Plus, Minus } from 'lucide-react';
+import { Play, Pause, X, Minus, Timer } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
 
+// Lo stato del recupero sta in App: così il timer continua anche quando
+// l'allenamento è ridotto (prima spariva toccando "Chiudi").
+// Si conta sull'ora di fine, non sui secondi passati: con lo schermo
+// bloccato o l'app in secondo piano il telefono rallenta i timer.
+export interface RestTimerState {
+  runId: number;
+  endAt: number;
+  pausedLeft: number | null;
+  total: number;
+}
+
+export function startRest(seconds: number): RestTimerState {
+  const now = Date.now();
+  return { runId: now, endAt: now + seconds * 1000, pausedLeft: null, total: seconds };
+}
+
+const secondsLeft = (rest: RestTimerState, now: number) =>
+  rest.pausedLeft ?? Math.max(0, Math.ceil((rest.endAt - now) / 1000));
+
 interface RestTimerOverlayProps {
-  durationSeconds: number;
+  rest: RestTimerState;
   soundEnabled: boolean;
+  onChange: (rest: RestTimerState) => void;
   onClose: () => void;
+  // Versione piccola per l'intestazione, quando l'allenamento è ridotto
+  compact?: boolean;
+  onOpen?: () => void;
 }
 
 export const RestTimerOverlay: React.FC<RestTimerOverlayProps> = ({
-  durationSeconds,
+  rest,
   soundEnabled,
+  onChange,
   onClose,
+  compact,
+  onOpen
 }) => {
-  // Si conta sull'ora di fine, non sui secondi passati: con lo schermo
-  // bloccato o l'app in secondo piano il telefono rallenta i timer e prima
-  // il recupero restava indietro.
-  const [endAt, setEndAt] = useState<number>(() => Date.now() + durationSeconds * 1000);
-  const [pausedLeft, setPausedLeft] = useState<number | null>(null);
-  const [total, setTotal] = useState<number>(durationSeconds);
   const [now, setNow] = useState<number>(() => Date.now());
   const lastBeep = useRef<number | null>(null);
-  const finished = useRef(false);
+  // Già finito quando compare (es. riaprendo l'allenamento): niente secondo suono
+  const finished = useRef(secondsLeft(rest, Date.now()) === 0);
 
-  const isRunning = pausedLeft === null;
-  const timeLeft = isRunning ? Math.max(0, Math.ceil((endAt - now) / 1000)) : pausedLeft;
+  const isRunning = rest.pausedLeft === null;
+  const timeLeft = secondsLeft(rest, now);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -57,34 +78,50 @@ export const RestTimerOverlay: React.FC<RestTimerOverlayProps> = ({
   const addTime = (secs: number) => {
     haptic(8);
     lastBeep.current = null;
-    if (isRunning) {
-      const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-      const next = Math.max(0, left + secs);
-      setEndAt(Date.now() + next * 1000);
-      if (next > total) setTotal(next);
-    } else {
-      setPausedLeft(Math.max(0, (pausedLeft ?? 0) + secs));
-    }
-    setNow(Date.now());
+    const t = Date.now();
+    const next = Math.max(0, secondsLeft(rest, t) + secs);
+    onChange({
+      ...rest,
+      total: Math.max(rest.total, next),
+      ...(isRunning ? { endAt: t + next * 1000 } : { pausedLeft: next })
+    });
+    setNow(t);
   };
 
   const togglePause = () => {
     haptic(10);
-    if (isRunning) {
-      setPausedLeft(timeLeft);
-    } else {
-      setEndAt(Date.now() + (pausedLeft ?? 0) * 1000);
-      setPausedLeft(null);
-      setNow(Date.now());
-    }
+    const t = Date.now();
+    onChange(
+      isRunning
+        ? { ...rest, pausedLeft: secondsLeft(rest, t) }
+        : { ...rest, endAt: t + (rest.pausedLeft ?? 0) * 1000, pausedLeft: null }
+    );
+    setNow(t);
   };
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
-  const progressPercent = total > 0 ? ((total - timeLeft) / total) * 100 : 100;
+  const progressPercent = rest.total > 0 ? ((rest.total - timeLeft) / rest.total) * 100 : 100;
+
+  if (compact) {
+    return (
+      <button
+        onClick={() => { haptic(8); onOpen?.(); }}
+        aria-label="Recupero in corso: torna all'allenamento"
+        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-black font-mono active:scale-95 transition ${
+          timeLeft === 0
+            ? 'bg-emerald-500 text-slate-950'
+            : 'bg-emerald-950/70 border border-emerald-500/40 text-emerald-300'
+        }`}
+      >
+        <Timer className="w-3.5 h-3.5" />
+        <span>{timeLeft === 0 ? 'Vai!' : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`}</span>
+      </button>
+    );
+  }
 
   return (
-    <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)] left-3 right-3 max-w-md mx-auto ios-glass border border-emerald-500/40 rounded-3xl shadow-2xl p-4 z-40 animate-in fade-in slide-in-from-bottom-4">
+    <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] left-3 right-3 max-w-md mx-auto ios-glass border border-emerald-500/40 rounded-3xl shadow-2xl p-4 z-40 animate-in fade-in slide-in-from-bottom-4">
       {/* Top progress indicator */}
       <div className="w-full bg-slate-800/80 h-1.5 rounded-full overflow-hidden mb-3">
         <div

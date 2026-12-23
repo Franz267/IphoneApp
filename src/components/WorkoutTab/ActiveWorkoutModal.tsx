@@ -16,7 +16,8 @@ import {
   ArrowUp,
   ArrowDown,
   Target,
-  History
+  History,
+  StickyNote
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
@@ -27,10 +28,10 @@ import {
   WorkoutSet
 } from '../../types';
 import { soundManager } from '../../utils/audio';
-import { RestTimerOverlay } from './RestTimerOverlay';
 import { ExercisePicker, CATEGORY_LABELS } from './ExercisePicker';
 import { formatKg, formatShortDate, getLastPerformance, getLastSessionFor, newId, shouldIncreaseWeight, topOfRange } from '../../utils/workoutHelpers';
 import { NumberField } from '../NumberField';
+import { BottomSheet } from '../DietTab/BottomSheet';
 import { ExerciseProgressSheet } from '../ExerciseProgressSheet';
 import { haptic } from '../../utils/platform';
 import { useWakeLock } from '../../utils/wakeLock';
@@ -47,6 +48,9 @@ interface ActiveWorkoutModalProps {
   onCancelWorkout: () => void;
   onAddNewExerciseToLibrary: (name: string, category: MuscleCategory) => ExerciseDefinition;
   onRenameExercise: (exerciseDefId: string, newName: string) => void;
+  onSaveExerciseNote: (exerciseDefId: string, note: string) => void;
+  onStartRest: (seconds: number) => void;
+  restTimer: React.ReactNode;
 }
 
 export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
@@ -60,14 +64,16 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   onFinishWorkout,
   onCancelWorkout,
   onAddNewExerciseToLibrary,
-  onRenameExercise
+  onRenameExercise,
+  onSaveExerciseNote,
+  onStartRest,
+  restTimer
 }) => {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => {
     return Math.floor((Date.now() - workout.startTime) / 1000);
   });
   const [showAddExerciseModal, setShowAddExerciseModal] = useState<boolean>(false);
-  // Il timer riparte da capo a ogni serie spuntata (runId), con il recupero dell'esercizio
-  const [activeRestTimer, setActiveRestTimer] = useState<{ seconds: number; runId: number } | null>(null);
+  const [noteFor, setNoteFor] = useState<{ exerciseId: string; name: string; text: string } | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null); // id dell'esercizio nella sessione
   const [swapFor, setSwapFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ weId: string; name: string; everywhere: boolean } | null>(null);
@@ -84,6 +90,10 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   }, [workout.startTime]);
 
   const triggerHaptic = (ms = 10) => haptic(ms);
+
+  const noteOf = (exerciseDefId: string) => exercisesLibrary.find((e) => e.id === exerciseDefId)?.note;
+  const openNote = (ex: WorkoutExercise) =>
+    setNoteFor({ exerciseId: ex.exerciseId, name: ex.name, text: noteOf(ex.exerciseId) ?? '' });
 
   // I numeri "dell'ultima volta" vengono prima da questa stessa scheda
   const scope = { routineId: workout.routineId, title: workout.title };
@@ -142,7 +152,8 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     if (nowCompleted) {
       triggerHaptic(20);
       if (soundEnabled) soundManager.playCheck();
-      setActiveRestTimer({ seconds: restSeconds, runId: Date.now() });
+      // Il timer riparte da capo a ogni serie spuntata, con il recupero dell'esercizio
+      onStartRest(restSeconds);
     } else {
       triggerHaptic(8);
     }
@@ -215,6 +226,14 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         ...ex,
         sets: ex.sets.map(s => (s.id === setId ? { ...s, weight: prev.weight, reps: prev.reps } : s))
       }
+    ));
+  };
+
+  // Mette il peso consigliato nelle serie ancora da fare
+  const handleApplyWeight = (exerciseId: string, weight: number) => {
+    triggerHaptic(12);
+    save(workout.exercises.map(ex =>
+      ex.id !== exerciseId ? ex : { ...ex, sets: ex.sets.map(s => (s.completed ? s : { ...s, weight })) }
     ));
   };
 
@@ -337,6 +356,9 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const menuActions: { icon: typeof Pencil; label: string; onClick: () => void; danger?: boolean }[] = menuExercise
     ? [
         { icon: TrendingUp, label: 'Progressi e sessioni precedenti', onClick: () => setProgressFor({ exerciseId: menuExercise.exerciseId, name: menuExercise.name }) },
+        ...(exercisesLibrary.some(e => e.id === menuExercise.exerciseId)
+          ? [{ icon: StickyNote, label: 'Appunto (es. sedile al 4)', onClick: () => openNote(menuExercise) }]
+          : []),
         { icon: Pencil, label: 'Rinomina', onClick: () => setRenaming({ weId: menuExercise.id, name: menuExercise.name, everywhere: true }) },
         { icon: Repeat, label: 'Cambia esercizio (macchina occupata?)', onClick: () => setSwapFor(menuExercise.id) },
         ...(menuIndex > 0 ? [{ icon: ChevronUp, label: 'Sposta su', onClick: () => handleMoveExercise(menuExercise.id, -1) }] : []),
@@ -445,6 +467,16 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   </button>
                 </div>
 
+                {noteOf(exercise.exerciseId) && (
+                  <button
+                    onClick={() => { triggerHaptic(8); openNote(exercise); }}
+                    className="w-full mb-2.5 flex items-start gap-2 text-left text-[13px] text-amber-200 active:opacity-70"
+                  >
+                    <StickyNote className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span className="whitespace-pre-wrap break-words min-w-0">{noteOf(exercise.exerciseId)}</span>
+                  </button>
+                )}
+
                 {/* Cosa hai fatto l'ultima volta, serie per serie */}
                 {lastSession ? (
                   <div className="mb-2.5 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
@@ -474,12 +506,20 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                 )}
 
                 {suggestIncrease && last && (
-                  <div className="mb-2.5 flex items-start gap-2 p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-200">
-                    <ArrowUp className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-px" />
-                    <span>
+                  <div className="mb-2.5 flex items-center gap-2 p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] text-emerald-200">
+                    <ArrowUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="flex-1">
                       L'ultima volta hai chiuso tutte le serie a {top} con {formatKg(last[0].weight)} kg:
                       oggi prova <strong className="text-white">+2,5 kg</strong>.
                     </span>
+                    {exercise.sets.some(s => !s.completed && s.weight !== last[0].weight + 2.5) && (
+                      <button
+                        onClick={() => handleApplyWeight(exercise.id, last[0].weight + 2.5)}
+                        className="shrink-0 px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs active:scale-95 transition"
+                      >
+                        Metti {formatKg(last[0].weight + 2.5)}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -613,13 +653,37 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       </div>
 
       {/* Timer di recupero */}
-      {activeRestTimer !== null && (
-        <RestTimerOverlay
-          key={activeRestTimer.runId}
-          durationSeconds={activeRestTimer.seconds}
-          soundEnabled={soundEnabled}
-          onClose={() => setActiveRestTimer(null)}
-        />
+      {restTimer}
+
+      {/* Appunto sull'esercizio: resta per tutte le volte dopo */}
+      {noteFor && (
+        <BottomSheet
+          title="Appunto"
+          subtitle={noteFor.name}
+          zIndex="z-[60]"
+          onClose={() => setNoteFor(null)}
+          footer={
+            <button
+              onClick={() => { triggerHaptic(12); onSaveExerciseNote(noteFor.exerciseId, noteFor.text); setNoteFor(null); }}
+              className="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm active:scale-95 transition"
+            >
+              Salva appunto
+            </button>
+          }
+        >
+          <div className="p-4">
+            <textarea
+              autoFocus
+              rows={3}
+              value={noteFor.text}
+              onChange={(e) => setNoteFor({ ...noteFor, text: e.target.value })}
+              placeholder="Es. sedile al 4, presa stretta"
+              aria-label="Appunto sull'esercizio"
+              className="w-full px-3.5 py-3 bg-slate-950 border border-slate-700 rounded-xl text-white placeholder-slate-500 outline-none focus:border-emerald-500 resize-none"
+            />
+            <p className="text-xs text-slate-400 mt-2">Lo ritrovi ogni volta che fai questo esercizio.</p>
+          </div>
+        </BottomSheet>
       )}
 
       {/* Menu azioni dell'esercizio */}

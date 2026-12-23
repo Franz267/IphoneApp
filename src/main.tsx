@@ -9,6 +9,8 @@ import { initInstallPrompt, isIOS, isAndroid } from './utils/platform';
 if (isIOS) document.documentElement.classList.add('ios');
 if (isAndroid) document.documentElement.classList.add('android');
 initInstallPrompt();
+// Chiede al browser di non cancellare i dati da solo quando manca spazio
+navigator.storage?.persist?.().catch(() => {});
 
 // L'app è partita: il prossimo aggiornamento potrà di nuovo ricaricare da solo
 try {

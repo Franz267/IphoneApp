@@ -175,6 +175,16 @@ export const ExerciseLibraryModal: React.FC<ExerciseLibraryModalProps> = ({
               <p className="text-[11px] text-slate-500 mt-1">Il nome nuovo vale anche nelle schede e nello storico.</p>
             </div>
             <div>
+              <label className="text-xs font-bold text-slate-400 block mb-1">Appunto</label>
+              <input
+                type="text"
+                value={editing.note ?? ''}
+                onChange={(e) => setEditing({ ...editing, note: e.target.value || undefined })}
+                placeholder="Es. sedile al 4, presa stretta"
+                className="w-full px-3.5 py-3 bg-slate-950 border border-slate-700 rounded-xl text-[16px] text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
               <label className="text-xs font-bold text-slate-400 block mb-1.5">Gruppo muscolare</label>
               <div className="grid grid-cols-4 gap-1.5">
                 {CATEGORIES.map((c) => (

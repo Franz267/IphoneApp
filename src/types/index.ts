@@ -13,6 +13,7 @@ export interface ExerciseDefinition {
   name: string;
   category: MuscleCategory;
   defaultRestSeconds?: number;
+  note?: string; // appunto personale, es. "sedile al 4, presa stretta"
 }
 
 export interface WorkoutSet {
@@ -129,4 +130,7 @@ export interface FullAppDataBackup {
   dietLogs: Record<string, DailyDietLog>;
   savedFoods: SavedFood[];
   weightRecords: WeightRecord[];
+  // Assenti nei backup fatti prima di dicembre 2026
+  removedExercises?: string[];
+  owner?: 'franz' | 'altro' | null;
 }

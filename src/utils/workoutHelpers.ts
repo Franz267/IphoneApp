@@ -13,7 +13,7 @@ export function getLastPerformance(sessions: WorkoutSession[], exerciseId: strin
   return getLastSessionFor(sessions, exerciseId, scope)?.sets ?? null;
 }
 
-function isSameRoutine(sess: WorkoutSession, scope: WorkoutScope): boolean {
+export function isSameRoutine(sess: WorkoutSession, scope: WorkoutScope): boolean {
   if (!scope.routineId) return false;
   if (sess.routineId) return sess.routineId === scope.routineId;
   // Allenamenti salvati prima che ci fosse routineId: si riconoscono dal nome della scheda
@@ -54,7 +54,8 @@ export function formatSetsShort(sets: WorkoutSet[]): string {
 }
 
 export function formatKg(kg: number): string {
-  return Number.isInteger(kg) ? String(kg) : kg.toFixed(1).replace('.', ',');
+  // Due decimali: con i dischi da 1,25 kg si arriva a 61,25 (prima diventava 61,3)
+  return String(Math.round(kg * 100) / 100).replace('.', ',');
 }
 
 export function newId(prefix: string): string {
@@ -111,7 +112,7 @@ export function compareEntries(cur: ExerciseHistoryEntry, prev: ExerciseHistoryE
   | { kind: 'weight' | 'reps'; diff: number }
   | { kind: 'same' } {
   if (!prev) return { kind: 'first' };
-  const dw = Math.round((cur.maxWeight - prev.maxWeight) * 10) / 10;
+  const dw = Math.round((cur.maxWeight - prev.maxWeight) * 100) / 100;
   if (dw !== 0) return { kind: 'weight', diff: dw };
   const dr = cur.bestSet.reps - prev.bestSet.reps;
   if (dr !== 0) return { kind: 'reps', diff: dr };

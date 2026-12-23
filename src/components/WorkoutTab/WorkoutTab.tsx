@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Play,
   Plus,
@@ -26,6 +26,9 @@ import { RoutineManagerModal } from './RoutineManagerModal';
 import { ExerciseLibraryModal } from './ExerciseLibraryModal';
 import { buildRoutineShareLink, parseRoutineShare, SharedRoutinePayload, shareLink } from '../../utils/share';
 import { haptic } from '../../utils/platform';
+import { Storage } from '../../utils/storage';
+import { daysAgoLabel, getLastSessionOfRoutine, getNextRoutineId } from '../../utils/insights';
+import { WeekCard } from './WeekCard';
 
 interface WorkoutTabProps {
   activeWorkout: WorkoutSession | null;
@@ -97,6 +100,24 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
     onImportSharedRoutine(shared);
   };
 
+  const nextRoutineId = useMemo(() => getNextRoutineId(completedSessions, routines), [completedSessions, routines]);
+
+  // Promemoria del backup: i dati stanno solo su questo telefono
+  const [toBackup, setToBackup] = useState(() => Storage.sessionsToBackup(completedSessions));
+  const handleBackupNow = async () => {
+    triggerHaptic(12);
+    try {
+      if (await Storage.exportBackupToFile()) setToBackup(0);
+    } catch {
+      alert('Backup non riuscito: riprova da Profilo, "Esporta Backup".');
+    }
+  };
+  const handleBackupLater = () => {
+    triggerHaptic(8);
+    Storage.snoozeBackup();
+    setToBackup(0);
+  };
+
   const totalWorkouts = completedSessions.length;
   const recentWorkouts = completedSessions.slice(0, 3);
 
@@ -123,6 +144,31 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
             >
               <span>Riprendi</span>
               <Play className="w-4 h-4 fill-current" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {totalWorkouts > 0 && <WeekCard sessions={completedSessions} />}
+
+      {toBackup > 0 && !activeWorkout && (
+        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25">
+          <div className="text-sm font-extrabold text-white">Salva una copia dei tuoi dati</div>
+          <p className="text-xs text-slate-300 mt-1">
+            {toBackup} allenamenti sono solo su questo telefono: se lo perdi o cancelli i dati del browser, spariscono.
+          </p>
+          <div className="flex gap-2 mt-3">
+            <button
+              onClick={handleBackupLater}
+              className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs active:scale-95 transition"
+            >
+              Tra una settimana
+            </button>
+            <button
+              onClick={handleBackupNow}
+              className="flex-1 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs active:scale-95 transition"
+            >
+              Salva ora
             </button>
           </div>
         </div>
@@ -241,11 +287,15 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         )}
 
         <div className="space-y-2.5">
-          {routines.map((routine) => (
+          {routines.map((routine) => {
+            const lastDone = getLastSessionOfRoutine(completedSessions, routine);
+            const isNext = routine.id === nextRoutineId;
+            return (
             <div
               key={routine.id}
-              className="ios-glass-card rounded-2xl p-4 shadow-lg transition"
+              className={`ios-glass-card rounded-2xl p-4 shadow-lg transition ${isNext ? 'ring-1 ring-emerald-500/60' : ''}`}
             >
+              {isNext && <div className="text-xs font-bold text-emerald-400 mb-1">Oggi tocca a questa</div>}
               <h4 className="font-extrabold text-[16px] text-white tracking-tight">{routine.name}</h4>
               {routine.description && (
                 <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
@@ -253,8 +303,9 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 </p>
               )}
               <div className="flex items-center justify-between mt-3">
-                <span className="px-2.5 py-0.5 rounded-md bg-slate-800/80 text-emerald-400 font-bold text-[11px]">
-                  {routine.exercises.length} esercizi
+                <span className="text-[11px] text-slate-400 leading-snug">
+                  <span className="block font-bold text-emerald-400">{routine.exercises.length} esercizi</span>
+                  {lastDone ? `Fatta ${daysAgoLabel(lastDone.date)}` : 'Mai fatta'}
                 </span>
 
                 <div className="flex items-center gap-0.5">
@@ -294,7 +345,8 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

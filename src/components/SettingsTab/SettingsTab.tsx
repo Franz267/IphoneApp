@@ -9,10 +9,13 @@ import {
   Smartphone,
   ShieldCheck,
   CheckCircle,
-  AlertTriangle
+  AlertTriangle,
+  Bell
 } from 'lucide-react';
 import { FullAppDataBackup, UserProfile } from '../../types';
 import { Storage } from '../../utils/storage';
+import { disableRestPush, enableRestPush, restPushAvailable, restPushEnabled } from '../../utils/restPush';
+import { NumberField } from '../NumberField';
 import {
   canPromptInstall,
   haptic,
@@ -84,9 +87,44 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     triggerHaptic(15);
-    onUpdateProfile(formData);
+    // Un campo vuoto o fuori misura torna a un valore sensato (prima bloccava la digitazione)
+    const fit = (v: number, min: number, max: number, empty: number) => (v ? Math.min(max, Math.max(min, v)) : empty);
+    const clean: UserProfile = {
+      ...formData,
+      targetCalories: fit(formData.targetCalories, 500, 8000, profile.targetCalories),
+      targetProtein: fit(formData.targetProtein, 20, 500, profile.targetProtein),
+      targetCarbs: fit(formData.targetCarbs, 20, 800, profile.targetCarbs),
+      targetFat: fit(formData.targetFat, 10, 300, profile.targetFat),
+      targetWaterMl: fit(formData.targetWaterMl, 250, 10000, profile.targetWaterMl),
+      defaultRestSeconds: fit(formData.defaultRestSeconds, 15, 600, 90)
+    };
+    setFormData(clean);
+    onUpdateProfile(clean);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2500);
+  };
+
+  // I suoni valgono subito, senza passare da "Salva Obiettivi"
+  const handleToggleSound = (on: boolean) => {
+    triggerHaptic(8);
+    setFormData({ ...formData, soundEnabled: on });
+    onUpdateProfile({ ...profile, soundEnabled: on });
+  };
+
+  const [restPush, setRestPush] = useState(restPushEnabled);
+  const [restPushNote, setRestPushNote] = useState<string | null>(null);
+  const handleToggleRestPush = async (on: boolean) => {
+    triggerHaptic(8);
+    setRestPushNote(null);
+    if (!on) {
+      disableRestPush();
+      setRestPush(false);
+      return;
+    }
+    const res = await enableRestPush();
+    setRestPush(res === 'ok');
+    if (res === 'denied') setRestPushNote('Permesso negato: riattivalo dalle Impostazioni del telefono, alla voce Notifiche.');
+    if (res === 'failed') setRestPushNote('Non riuscito: controlla internet e riprova.');
   };
 
   const handleExportBackup = async () => {
@@ -215,15 +253,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-emerald-400 block mb-1">
                 Calorie (kcal)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min="500"
-                max="8000"
+              <NumberField
+                decimals={false}
+                aria-label="Calorie"
                 value={formData.targetCalories}
-                onChange={(e) =>
-                  setFormData({ ...formData, targetCalories: parseInt(e.target.value, 10) || 0 })
-                }
+                onValueChange={(v) => setFormData({ ...formData, targetCalories: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
               />
             </div>
@@ -232,15 +266,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-sky-400 block mb-1">
                 Proteine (g)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min="20"
-                max="500"
+              <NumberField
+                decimals={false}
+                aria-label="Proteine"
                 value={formData.targetProtein}
-                onChange={(e) =>
-                  setFormData({ ...formData, targetProtein: parseInt(e.target.value, 10) || 0 })
-                }
+                onValueChange={(v) => setFormData({ ...formData, targetProtein: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-sky-500"
               />
             </div>
@@ -249,15 +279,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-amber-400 block mb-1">
                 Carboidrati (g)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min="20"
-                max="800"
+              <NumberField
+                decimals={false}
+                aria-label="Carboidrati"
                 value={formData.targetCarbs}
-                onChange={(e) =>
-                  setFormData({ ...formData, targetCarbs: parseInt(e.target.value, 10) || 0 })
-                }
+                onValueChange={(v) => setFormData({ ...formData, targetCarbs: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-amber-500"
               />
             </div>
@@ -266,15 +292,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-rose-400 block mb-1">
                 Grassi (g)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min="10"
-                max="300"
+              <NumberField
+                decimals={false}
+                aria-label="Grassi"
                 value={formData.targetFat}
-                onChange={(e) =>
-                  setFormData({ ...formData, targetFat: parseInt(e.target.value, 10) || 0 })
-                }
+                onValueChange={(v) => setFormData({ ...formData, targetFat: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-rose-500"
               />
             </div>
@@ -285,14 +307,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-blue-400 block mb-1">
                 Acqua (ml)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                step="250"
+              <NumberField
+                decimals={false}
+                aria-label="Acqua"
                 value={formData.targetWaterMl}
-                onChange={(e) =>
-                  setFormData({ ...formData, targetWaterMl: parseInt(e.target.value, 10) || 2000 })
-                }
+                onValueChange={(v) => setFormData({ ...formData, targetWaterMl: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-blue-500"
               />
             </div>
@@ -301,19 +320,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <label className="text-xs font-bold text-slate-300 block mb-1">
                 Timer Recupero (sec)
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                step="15"
-                min="15"
-                max="600"
+              <NumberField
+                decimals={false}
+                aria-label="Timer di recupero"
                 value={formData.defaultRestSeconds}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    defaultRestSeconds: parseInt(e.target.value, 10) || 90
-                  })
-                }
+                onValueChange={(v) => setFormData({ ...formData, defaultRestSeconds: v })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-[16px] font-bold text-white font-mono outline-none focus:border-emerald-500"
               />
             </div>
@@ -334,10 +345,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <input
               type="checkbox"
               checked={formData.soundEnabled}
-              onChange={(e) => setFormData({ ...formData, soundEnabled: e.target.checked })}
+              aria-label="Suoni del timer"
+              onChange={(e) => handleToggleSound(e.target.checked)}
               className="w-5 h-5 rounded-md text-emerald-500 bg-slate-900 border-slate-700"
             />
           </div>
+
+          {restPushAvailable() && (!isIOS || installed) && (
+            <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-2xl">
+              <label className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-xs font-bold text-slate-300">
+                  <Bell className="w-4 h-4 text-emerald-400" />
+                  Notifica a fine recupero
+                </span>
+                <input
+                  type="checkbox"
+                  checked={restPush}
+                  onChange={(e) => handleToggleRestPush(e.target.checked)}
+                  className="w-5 h-5 accent-emerald-500"
+                />
+              </label>
+              <p className="text-[11px] text-slate-400 mt-1.5">
+                {restPushNote ?? 'Ti avvisa anche a schermo bloccato. Serve internet; pesi ed esercizi restano sul telefono.'}
+              </p>
+            </div>
+          )}
 
           <button
             type="submit"

@@ -3,10 +3,12 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorScreen } from './components/ErrorScreen';
 import './index.css';
+import { initNoShakeUndo } from './utils/noShakeUndo';
 import { initInstallPrompt, isIOS, isAndroid } from './utils/platform';
 
 // Classi per i ritocchi grafici specifici del telefono
 if (isIOS) document.documentElement.classList.add('ios');
+if (isIOS) initNoShakeUndo();
 if (isAndroid) document.documentElement.classList.add('android');
 initInstallPrompt();
 // Chiede al browser di non cancellare i dati da solo quando manca spazio

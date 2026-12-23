@@ -15,10 +15,12 @@ import {
   Trash2,
   Utensils
 } from 'lucide-react';
-import { DailyDietLog, FoodItem, MealType, SavedFood, UserProfile } from '../../types';
+import { DailyDietLog, FoodItem, MealType, SavedFood, UserProfile, WeightRecord } from '../../types';
+import { buildWeekSummary } from '../../utils/dietWeek';
 import { AddFoodModal } from './AddFoodModal';
 import { FoodEditSheet } from './FoodEditSheet';
 import { MacroInline } from './PortionEditor';
+import { WeekSummaryCard } from './WeekSummaryCard';
 import { MEAL_LABELS, MEAL_ORDER, fmt, newFoodId, normalizeText, sumValues } from './dietUtils';
 
 interface DietTabProps {
@@ -31,6 +33,8 @@ interface DietTabProps {
   onSaveNewFavoriteFood: (food: SavedFood) => void;
   // Facoltativa: se App la passa, nel foglio "Aggiungi" compare "Togli dai preferiti"
   onDeleteSavedFood?: (id: string) => void;
+  // Facoltativa: senza, il riepilogo della settimana non parla del peso
+  weightRecords?: WeightRecord[];
 }
 
 const MEAL_ICONS: Record<MealType, typeof Coffee> = {
@@ -60,7 +64,8 @@ export const DietTab: React.FC<DietTabProps> = ({
   onDateChange,
   onUpdateDietLog,
   onSaveNewFavoriteFood,
-  onDeleteSavedFood
+  onDeleteSavedFood,
+  weightRecords
 }) => {
   const [modalMealType, setModalMealType] = useState<MealType | null>(null);
   const [editing, setEditing] = useState<{ mealType: MealType; foodId: string } | null>(null);
@@ -134,6 +139,14 @@ export const DietTab: React.FC<DietTabProps> = ({
     const y = Storage.getDietLog(shiftLocalDate(currentDate, -1));
     return { ...emptyMeals(), ...(y.meals || {}) };
   }, [currentDate]);
+
+  // --- Ultimi 7 giorni, fino al giorno che stai guardando (mai nel futuro) ---
+  const weekEnd = currentDate > today ? today : currentDate;
+  const week = useMemo(
+    () => buildWeekSummary(weekEnd, (d) => (d === currentDate ? log : Storage.getDietLog(d)), weightRecords, today),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [weekEnd, currentDate, dietLog, weightRecords, today]
+  );
 
   // --- Scrittura ---
   const writeMeal = (mealType: MealType, list: FoodItem[]) => {
@@ -350,6 +363,10 @@ export const DietTab: React.FC<DietTabProps> = ({
           })}
         </div>
       </div>
+
+      {week.loggedDays >= 2 && (
+        <WeekSummaryCard summary={week} profile={profile} today={today} showWeight={!!weightRecords} />
+      )}
 
       {/* Acqua */}
       <div className="ios-glass-card rounded-2xl p-3.5 space-y-3">

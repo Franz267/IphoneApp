@@ -1,4 +1,24 @@
-import { WorkoutSet, WorkoutSession } from '../types';
+import { SetUnit, WorkoutExercise, WorkoutSet, WorkoutSession } from '../types';
+
+// Serie che contano: fatte e non di riscaldamento
+export const isWorkSet = (s: WorkoutSet) => s.completed && !s.isWarmup;
+
+// "8", "45 s", "20 min"
+export function formatAmount(n: number, unit?: SetUnit): string {
+  return unit === 'seconds' ? `${n} s` : unit === 'minutes' ? `${n} min` : String(n);
+}
+
+// "40 kg × 10", "15 rip.", "45 s"
+export function formatSetLong(s: WorkoutSet, unit?: SetUnit): string {
+  if (s.weight > 0) return `${formatKg(s.weight)} kg × ${formatAmount(s.reps, unit)}`;
+  return unit && unit !== 'reps' ? formatAmount(s.reps, unit) : `${s.reps} rip.`;
+}
+
+// "40×10", "×15", "45 s"
+export function formatSetShort(s: WorkoutSet, unit?: SetUnit): string {
+  if (s.weight > 0) return `${formatKg(s.weight)}×${formatAmount(s.reps, unit)}`;
+  return unit && unit !== 'reps' ? formatAmount(s.reps, unit) : `×${s.reps}`;
+}
 
 // Le serie fatte l'ultima volta per un esercizio (gli allenamenti sono
 // salvati dal più recente al più vecchio).
@@ -23,7 +43,7 @@ export function isSameRoutine(sess: WorkoutSession, scope: WorkoutScope): boolea
 function doneSetsIn(sess: WorkoutSession, exerciseId: string): WorkoutSet[] | null {
   for (const ex of sess.exercises) {
     if (ex.exerciseId !== exerciseId) continue;
-    const done = ex.sets.filter((s) => s.completed);
+    const done = ex.sets.filter(isWorkSet);
     if (done.length > 0) return done;
   }
   return null;
@@ -49,8 +69,36 @@ export function getLastSessionFor(
   return null;
 }
 
-export function formatSetsShort(sets: WorkoutSet[]): string {
-  return sets.map((s) => `${formatKg(s.weight)}×${s.reps}`).join(' · ');
+// Le serie di riscaldamento fatte l'ultima volta che l'esercizio è stato fatto
+export function getLastWarmups(sessions: WorkoutSession[], exerciseId: string, scope?: WorkoutScope): WorkoutSet[] {
+  const last = getLastSessionFor(sessions, exerciseId, scope);
+  const sess = last && sessions.find((s) => s.date === last.date && s.title === last.title);
+  return sess
+    ? sess.exercises.filter((ex) => ex.exerciseId === exerciseId).flatMap((ex) => ex.sets.filter((s) => s.completed && s.isWarmup))
+    : [];
+}
+
+// --- Superserie: esercizi legati uno dopo l'altro ---
+
+export function supersetGroup(exercises: WorkoutExercise[], index: number): WorkoutExercise[] {
+  let from = index;
+  let to = index;
+  while (from > 0 && exercises[from - 1].supersetWithNext) from--;
+  while (to < exercises.length - 1 && exercises[to].supersetWithNext) to++;
+  return exercises.slice(from, to + 1);
+}
+
+// Dopo una serie si riposa solo quando tutti gli esercizi legati hanno fatto lo stesso giro
+export function shouldRestAfter(exercises: WorkoutExercise[], exerciseId: string, setId: string): boolean {
+  const index = exercises.findIndex((e) => e.id === exerciseId);
+  if (index < 0) return true;
+  const set = exercises[index].sets.find((s) => s.id === setId);
+  if (!set || set.isWarmup) return true;
+  const round = exercises[index].sets.filter((s) => !s.isWarmup).findIndex((s) => s.id === setId);
+  return supersetGroup(exercises, index).every((ex) => {
+    const other = ex.sets.filter((s) => !s.isWarmup)[round];
+    return !other || other.completed;
+  });
 }
 
 export function formatKg(kg: number): string {
@@ -71,7 +119,8 @@ export interface ExerciseHistoryEntry {
   maxWeight: number;
   bestSet: WorkoutSet;
   volume: number;
-  est1RM: number;
+  est1RM: number; // 0 per corpo libero ed esercizi a tempo
+  unit: SetUnit;
 }
 
 // Massimale stimato (formula di Epley), arrotondato a 0,5 kg
@@ -87,7 +136,8 @@ export function getExerciseHistory(sessions: WorkoutSession[], exerciseId: strin
   for (const sess of sessions) {
     const done = sess.exercises
       .filter((ex) => ex.exerciseId === exerciseId)
-      .flatMap((ex) => ex.sets.filter((s) => s.completed));
+      .flatMap((ex) => ex.sets.filter(isWorkSet));
+    const unit = sess.exercises.find((ex) => ex.exerciseId === exerciseId)?.unit ?? 'reps';
     if (done.length === 0) continue;
     const bestSet = done.reduce((b, s) =>
       s.weight > b.weight || (s.weight === b.weight && s.reps > b.reps) ? s : b
@@ -98,11 +148,29 @@ export function getExerciseHistory(sessions: WorkoutSession[], exerciseId: strin
       sets: done,
       maxWeight: bestSet.weight,
       bestSet,
-      volume: done.reduce((v, s) => v + s.weight * s.reps, 0),
-      est1RM: Math.max(...done.map((s) => estimate1RM(s.weight, s.reps)))
+      volume: unit === 'reps' ? done.reduce((v, s) => v + s.weight * s.reps, 0) : 0,
+      est1RM: unit === 'reps' ? Math.max(...done.map((s) => estimate1RM(s.weight, s.reps))) : 0,
+      unit
     });
   }
   return out;
+}
+
+// La sessione migliore: prima il peso, poi ripetizioni o tempo
+export function bestEntry(entries: ExerciseHistoryEntry[]): ExerciseHistoryEntry | null {
+  return entries.reduce<ExerciseHistoryEntry | null>(
+    (b, e) =>
+      !b || e.maxWeight > b.maxWeight || (e.maxWeight === b.maxWeight && e.bestSet.reps > b.bestSet.reps) ? e : b,
+    null
+  );
+}
+
+// Record: più peso; senza pesi o a tempo, anche più ripetizioni (o secondi) a parità di peso
+export function isRecordEntry(cur: ExerciseHistoryEntry, older: ExerciseHistoryEntry[]): boolean {
+  const best = bestEntry(older);
+  if (!best) return false;
+  if (cur.maxWeight !== best.maxWeight) return cur.maxWeight > best.maxWeight;
+  return (cur.maxWeight === 0 || cur.unit !== 'reps') && cur.bestSet.reps > best.bestSet.reps;
 }
 
 // Confronto con la volta precedente (per lo storico): prima il peso massimo,

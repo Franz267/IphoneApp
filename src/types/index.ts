@@ -8,12 +8,18 @@ export type MuscleCategory =
   | 'cardio' 
   | 'altro';
 
+// Cosa si conta in una serie. Il numero sta sempre in WorkoutSet.reps:
+// ripetizioni, secondi (plank) o minuti (cardio). Assente = ripetizioni.
+export type SetUnit = 'reps' | 'seconds' | 'minutes';
+
 export interface ExerciseDefinition {
   id: string;
   name: string;
   category: MuscleCategory;
   defaultRestSeconds?: number;
   note?: string; // appunto personale, es. "sedile al 4, presa stretta"
+  unit?: SetUnit;
+  increment?: number; // kg da aggiungere quando chiudi tutte le serie (assente = 2,5)
 }
 
 export interface WorkoutSet {
@@ -33,6 +39,8 @@ export interface WorkoutExercise {
   category: MuscleCategory;
   sets: WorkoutSet[];
   notes?: string;
+  unit?: SetUnit; // copiata dalla libreria, e aggiornata se lì cambia
+  supersetWithNext?: boolean; // superserie: niente recupero prima del prossimo esercizio
   targetReps?: string; // dalla scheda, es. "8-10": serve per il consiglio di progressione
 }
 
@@ -55,6 +63,7 @@ export interface RoutineExercise {
   targetSets: number;
   targetReps: string; // e.g. "8-10" or "10"
   targetWeight?: number;
+  supersetWithNext?: boolean;
 }
 
 export interface WorkoutRoutine {

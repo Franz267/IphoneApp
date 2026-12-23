@@ -76,13 +76,19 @@ export const EditSessionSheet: React.FC<EditSessionSheetProps> = ({ session, onS
             <div className="grid grid-cols-[1.5rem_1fr_1fr_2.75rem] gap-2 text-[11px] font-bold text-slate-400 text-center mb-1">
               <span />
               <span>Kg</span>
-              <span>Ripetizioni</span>
+              <span>{ex.unit === 'seconds' ? 'Secondi' : ex.unit === 'minutes' ? 'Minuti' : 'Ripetizioni'}</span>
               <span>Fatta</span>
             </div>
             <div className="space-y-1.5">
               {ex.sets.map((s, i) => (
                 <div key={s.id} className="grid grid-cols-[1.5rem_1fr_1fr_2.75rem] gap-2 items-center">
-                  <span className="text-xs font-bold font-mono text-slate-400 text-center">{i + 1}</span>
+                  <button
+                    onClick={() => { haptic(8); updateSet(ex.id, s.id, { isWarmup: !s.isWarmup }); }}
+                    aria-label={`${ex.name}, serie ${i + 1}: ${s.isWarmup ? 'riscaldamento' : 'normale'}`}
+                    className={`h-11 text-xs font-bold font-mono text-center ${s.isWarmup ? 'text-orange-400' : 'text-slate-400'}`}
+                  >
+                    {s.isWarmup ? 'R' : i + 1 - ex.sets.slice(0, i).filter((x) => x.isWarmup).length}
+                  </button>
                   <div className={box}>
                     <NumberField
                       value={s.weight}

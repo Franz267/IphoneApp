@@ -19,6 +19,12 @@ export function startRest(seconds: number): RestTimerState {
   return { runId: now, endAt: now + seconds * 1000, pausedLeft: null, total: seconds };
 }
 
+// Al riavvio dell'app si riprende il recupero lasciato a metà; se è finito da più di 5 minuti no
+export function restorableRest(rest: RestTimerState | null): RestTimerState | null {
+  if (!rest || typeof rest.endAt !== 'number') return null;
+  return rest.pausedLeft === null && Date.now() - rest.endAt > 5 * 60 * 1000 ? null : rest;
+}
+
 const secondsLeft = (rest: RestTimerState, now: number) =>
   rest.pausedLeft ?? Math.max(0, Math.ceil((rest.endAt - now) / 1000));
 
@@ -121,7 +127,7 @@ export const RestTimerOverlay: React.FC<RestTimerOverlayProps> = ({
   }
 
   return (
-    <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] left-3 right-3 max-w-md mx-auto ios-glass border border-emerald-500/40 rounded-3xl shadow-2xl p-4 z-40 animate-in fade-in slide-in-from-bottom-4">
+    <div className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] left-3 right-3 max-w-md mx-auto bg-slate-900 border border-emerald-500/40 rounded-3xl shadow-2xl p-4 z-40 animate-in fade-in slide-in-from-bottom-4">
       {/* Top progress indicator */}
       <div className="w-full bg-slate-800/80 h-1.5 rounded-full overflow-hidden mb-3">
         <div

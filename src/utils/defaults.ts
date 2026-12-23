@@ -31,7 +31,7 @@ export const DEFAULT_EXERCISES: ExerciseDefinition[] = [
   { id: 'ex_bench_press', name: 'Panca Piana con Bilanciere', category: 'petto', defaultRestSeconds: 120 },
   { id: 'ex_squat', name: 'Squat con Bilanciere', category: 'gambe', defaultRestSeconds: 150 },
   { id: 'ex_pullups', name: 'Trazioni alla Sbarra', category: 'schiena', defaultRestSeconds: 90 },
-  { id: 'ex_plank', name: 'Plank Addominale', category: 'addome', defaultRestSeconds: 60 }
+  { id: 'ex_plank', name: 'Plank Addominale', category: 'addome', defaultRestSeconds: 60, unit: 'seconds' }
 ];
 
 export const DEFAULT_ROUTINES: WorkoutRoutine[] = [

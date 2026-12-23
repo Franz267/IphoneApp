@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { X, Search, ChevronRight, Trash2, Plus, TrendingUp } from 'lucide-react';
-import { ExerciseDefinition, MuscleCategory, WorkoutRoutine, WorkoutSession } from '../../types';
+import { ExerciseDefinition, MuscleCategory, SetUnit, WorkoutRoutine, WorkoutSession } from '../../types';
 import { CATEGORY_LABELS } from './ExercisePicker';
 import { haptic } from '../../utils/platform';
 import { NumberField } from '../NumberField';
 import { ExerciseProgressSheet } from '../ExerciseProgressSheet';
+
+const UNITS: [SetUnit, string][] = [['reps', 'Ripetizioni'], ['seconds', 'Secondi'], ['minutes', 'Minuti']];
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as MuscleCategory[];
 
@@ -56,7 +58,7 @@ export const ExerciseLibraryModal: React.FC<ExerciseLibraryModalProps> = ({
   const saveEditing = () => {
     if (!editing || !editing.name.trim()) return;
     haptic(12);
-    onUpdate({ ...editing, name: editing.name.trim() });
+    onUpdate({ ...editing, name: editing.name.trim(), increment: editing.increment || undefined });
     setEditing(null);
   };
 
@@ -200,6 +202,48 @@ export const ExerciseLibraryModal: React.FC<ExerciseLibraryModalProps> = ({
                 ))}
               </div>
             </div>
+            <div>
+              <label className="text-xs font-bold text-slate-400 block mb-1.5">Cosa conti in ogni serie</label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {UNITS.map(([u, label]) => (
+                  <button
+                    key={u}
+                    onClick={() => { haptic(6); setEditing({ ...editing, unit: u === 'reps' ? undefined : u }); }}
+                    className={`py-2.5 rounded-xl text-xs font-bold border transition active:scale-95 ${
+                      (editing.unit ?? 'reps') === u ? 'bg-emerald-500 text-slate-950 border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {(editing.unit ?? 'reps') === 'reps' && (
+              <div>
+                <label className="text-xs font-bold text-slate-400 block mb-1">Quando chiudi tutte le serie, aumenta di (kg)</label>
+                <div className="flex items-center gap-2">
+                  <div className="w-24 bg-slate-950 border border-slate-700 rounded-xl focus-within:border-emerald-500">
+                    <NumberField
+                      value={editing.increment ?? 2.5}
+                      onValueChange={(v) => setEditing({ ...editing, increment: v })}
+                      aria-label="Aumento in kg"
+                      className="w-full text-center py-2.5 bg-transparent text-[16px] font-bold text-white font-mono outline-none"
+                    />
+                  </div>
+                  {[1, 2, 2.5, 5].map((kg) => (
+                    <button
+                      key={kg}
+                      onClick={() => { haptic(6); setEditing({ ...editing, increment: kg }); }}
+                      className={`flex-1 py-2.5 rounded-xl text-xs font-bold border ${
+                        (editing.increment ?? 2.5) === kg ? 'border-emerald-500 text-emerald-400' : 'border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {String(kg).replace('.', ',')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div>
               <label className="text-xs font-bold text-slate-400 block mb-1">Recupero tra le serie (secondi)</label>
               <div className="flex items-center gap-2">

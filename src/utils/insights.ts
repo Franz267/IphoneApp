@@ -1,6 +1,6 @@
-import { WorkoutRoutine, WorkoutSession } from '../types';
+import { MuscleCategory, SetUnit, WorkoutRoutine, WorkoutSession } from '../types';
 import { localDateStr, parseLocalDate, shiftLocalDate } from './date';
-import { getExerciseHistory, isSameRoutine } from './workoutHelpers';
+import { bestEntry, getExerciseHistory, isRecordEntry, isSameRoutine, isWorkSet } from './workoutHelpers';
 
 // Riepiloghi calcolati dallo storico: settimana, prossima scheda, record.
 // Non salvano niente: si ricavano ogni volta dagli allenamenti fatti.
@@ -40,6 +40,35 @@ export function getWeekOverview(sessions: WorkoutSession[], today: string = loca
   return { days, count: sessions.filter((s) => mondayOf(dayOf(s)) === monday).length, streak };
 }
 
+export interface MuscleSets {
+  category: MuscleCategory;
+  sets: number; // questa settimana
+  previous: number; // la settimana prima
+}
+
+const MAIN_MUSCLES: MuscleCategory[] = ['petto', 'schiena', 'gambe', 'spalle', 'braccia', 'addome'];
+
+// Serie fatte per muscolo (senza riscaldamento). I muscoli principali ci sono
+// sempre, anche a zero: è proprio quello che si vuole notare.
+export function getMuscleSets(sessions: WorkoutSession[], today: string = localDateStr()): MuscleSets[] {
+  const monday = mondayOf(today);
+  const lastMonday = shiftLocalDate(monday, -7);
+  const count = (week: string) => {
+    const m: Partial<Record<MuscleCategory, number>> = {};
+    sessions.filter((s) => mondayOf(dayOf(s)) === week).forEach((s) =>
+      s.exercises.forEach((ex) => {
+        m[ex.category] = (m[ex.category] ?? 0) + ex.sets.filter(isWorkSet).length;
+      })
+    );
+    return m;
+  };
+  const now = count(monday);
+  const before = count(lastMonday);
+  return [...MAIN_MUSCLES, 'cardio' as const, 'altro' as const]
+    .map((category) => ({ category, sets: now[category] ?? 0, previous: before[category] ?? 0 }))
+    .filter((m) => MAIN_MUSCLES.includes(m.category) || m.sets > 0 || m.previous > 0);
+}
+
 export function getLastSessionOfRoutine(sessions: WorkoutSession[], routine: WorkoutRoutine): WorkoutSession | null {
   return sessions.find((s) => isSameRoutine(s, { routineId: routine.id, title: routine.name })) ?? null;
 }
@@ -67,7 +96,9 @@ export function daysAgoLabel(iso: string, today: string = localDateStr()): strin
 export interface NewRecord {
   exerciseId: string;
   name: string;
-  kind: 'weight' | 'est'; // peso massimo, oppure massimale stimato (più ripetizioni)
+  // peso massimo, massimale stimato (più ripetizioni), oppure ripetizioni/tempo a corpo libero
+  kind: 'weight' | 'est' | 'reps';
+  unit: SetUnit;
   value: number;
   before: number;
 }
@@ -83,10 +114,12 @@ export function getNewRecords(session: WorkoutSession, previous: WorkoutSession[
     const cur = getExerciseHistory([session], ex.exerciseId)[0];
     const old = getExerciseHistory(previous, ex.exerciseId);
     if (!cur || old.length === 0) continue;
-    const oldMax = Math.max(...old.map((h) => h.maxWeight));
+    const oldBest = bestEntry(old)!;
+    const oldMax = oldBest.maxWeight;
     const oldEst = Math.max(...old.map((h) => h.est1RM));
-    const base = { exerciseId: ex.exerciseId, name: ex.name };
+    const base = { exerciseId: ex.exerciseId, name: ex.name, unit: cur.unit };
     if (cur.maxWeight > oldMax) out.push({ ...base, kind: 'weight', value: cur.maxWeight, before: oldMax });
+    else if (isRecordEntry(cur, old)) out.push({ ...base, kind: 'reps', value: cur.bestSet.reps, before: oldBest.bestSet.reps });
     else if (cur.est1RM > oldEst) out.push({ ...base, kind: 'est', value: cur.est1RM, before: oldEst });
   }
   return out;
@@ -95,7 +128,8 @@ export function getNewRecords(session: WorkoutSession, previous: WorkoutSession[
 export function sessionVolume(session: WorkoutSession): number {
   return Math.round(
     session.exercises.reduce(
-      (v, ex) => v + ex.sets.reduce((n, s) => n + (s.completed ? (s.weight || 0) * (s.reps || 0) : 0), 0),
+      // Peso × secondi non è un volume: gli esercizi a tempo restano fuori
+      (v, ex) => v + (ex.unit && ex.unit !== 'reps' ? 0 : ex.sets.reduce((n, s) => n + (isWorkSet(s) ? (s.weight || 0) * (s.reps || 0) : 0), 0)),
       0
     )
   );

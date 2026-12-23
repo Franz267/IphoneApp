@@ -2,9 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { X, Trophy, TrendingUp, ArrowUp, ArrowDown, Minus } from 'lucide-react';
 import { ExerciseDefinition, WorkoutSession } from '../types';
 import {
+  bestEntry,
   compareEntries,
   ExerciseHistoryEntry,
+  formatAmount,
   formatKg,
+  formatSetLong,
+  formatSetShort,
   formatShortDate,
   formatSignedKg,
   getExerciseHistory
@@ -20,7 +24,7 @@ interface ExerciseProgressSheetProps {
   onClose: () => void;
 }
 
-type Metric = 'max' | 'est';
+type Metric = 'max' | 'est' | 'reps'; // reps = ripetizioni o tempo, per gli esercizi senza pesi
 
 // Variazione rispetto alla volta prima, con icona e testo (mai solo colore)
 export const DeltaBadge: React.FC<{ cur: ExerciseHistoryEntry; prev?: ExerciseHistoryEntry }> = ({ cur, prev }) => {
@@ -36,7 +40,7 @@ export const DeltaBadge: React.FC<{ cur: ExerciseHistoryEntry; prev?: ExerciseHi
     );
   }
   const up = c.diff > 0;
-  const text = c.kind === 'weight' ? formatSignedKg(c.diff) : `${up ? '+' : '−'}${Math.abs(c.diff)} rep`;
+  const text = c.kind === 'weight' ? formatSignedKg(c.diff) : `${up ? '+' : '−'}${Math.abs(c.diff)}${cur.unit === 'seconds' ? ' s' : cur.unit === 'minutes' ? ' min' : ' rep'}`;
   return (
     <span className={`inline-flex items-center gap-0.5 text-[11px] font-bold ${up ? 'text-emerald-400' : 'text-amber-400'}`}>
       {up ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
@@ -57,7 +61,8 @@ const ProgressChart: React.FC<{ entries: ExerciseHistoryEntry[]; metric: Metric 
   const padT = 14;
   const padB = 24;
 
-  const values = points.map((p) => (metric === 'max' ? p.maxWeight : p.est1RM));
+  const values = points.map((p) => (metric === 'reps' ? p.bestSet.reps : metric === 'max' ? p.maxWeight : p.est1RM));
+  const label = metric === 'max' ? 'Peso massimo' : metric === 'est' ? 'Massimale stimato' : 'Serie migliore';
   let min = Math.min(...values);
   let max = Math.max(...values);
   if (min === max) {
@@ -86,19 +91,19 @@ const ProgressChart: React.FC<{ entries: ExerciseHistoryEntry[]; metric: Metric 
             <div>
               <div className="text-[11px] text-slate-400">{formatShortDate(selEntry.date)}</div>
               <div className="text-sm font-bold text-white font-mono">
-                {formatKg(selEntry.bestSet.weight)} kg × {selEntry.bestSet.reps}
+                {formatSetLong(selEntry.bestSet, selEntry.unit)}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[11px] text-slate-400">{metric === 'max' ? 'Peso massimo' : 'Massimale stimato'}</div>
-              <div className="text-sm font-black text-emerald-400 font-mono">{formatKg(values[sel])} kg</div>
+              <div className="text-[11px] text-slate-400">{label}</div>
+              <div className="text-sm font-black text-emerald-400 font-mono">{metric === 'reps' ? formatAmount(values[sel], selEntry.unit) : `${formatKg(values[sel])} kg`}</div>
             </div>
           </>
         )}
       </div>
 
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto touch-none select-none" role="img"
-        aria-label={`Andamento ${metric === 'max' ? 'peso massimo' : 'massimale stimato'} nelle ultime ${points.length} sessioni`}>
+        aria-label={`Andamento ${label.toLowerCase()} nelle ultime ${points.length} sessioni`}>
         {gridValues.map((g, i) => (
           <g key={i}>
             <line x1={padL} x2={W - padR} y1={y(g)} y2={y(g)} stroke="rgb(51 65 85 / 0.5)" strokeWidth={1} />
@@ -172,10 +177,9 @@ export const ExerciseProgressSheet: React.FC<ExerciseProgressSheetProps> = ({
   const name = def?.name ?? fallbackName ?? 'Esercizio';
   const history = useMemo(() => getExerciseHistory(sessions, exerciseId), [sessions, exerciseId]);
 
-  const record = history.reduce<ExerciseHistoryEntry | null>(
-    (b, h) => (!b || h.maxWeight > b.maxWeight ? h : b),
-    null
-  );
+  const record = bestEntry(history);
+  // Corpo libero o a tempo: contano ripetizioni e secondi, non i kg
+  const byReps = !!record && (record.maxWeight === 0 || record.unit !== 'reps');
   const best1RM = history.reduce((m, h) => Math.max(m, h.est1RM), 0);
 
   return (
@@ -218,13 +222,17 @@ export const ExerciseProgressSheet: React.FC<ExerciseProgressSheetProps> = ({
                   <div className="flex items-center gap-1 text-[10px] font-bold uppercase text-amber-400">
                     <Trophy className="w-3 h-3" /> Record
                   </div>
-                  <div className="text-lg font-black text-white font-mono mt-0.5">{formatKg(record!.maxWeight)}<span className="text-xs text-slate-400"> kg</span></div>
-                  <div className="text-[10px] text-slate-500">× {record!.bestSet.reps} · {formatShortDate(record!.date)}</div>
+                  <div className="text-lg font-black text-white font-mono mt-0.5">
+                    {byReps ? formatSetShort(record!.bestSet, record!.unit) : <>{formatKg(record!.maxWeight)}<span className="text-xs text-slate-400"> kg</span></>}
+                  </div>
+                  <div className="text-[10px] text-slate-500">{byReps ? '' : `× ${record!.bestSet.reps} · `}{formatShortDate(record!.date)}</div>
                 </div>
                 <div className="p-3 rounded-2xl bg-slate-950/70 border border-slate-800">
-                  <div className="text-[10px] font-bold uppercase text-slate-400">Massimale stim.</div>
-                  <div className="text-lg font-black text-white font-mono mt-0.5">{formatKg(best1RM)}<span className="text-xs text-slate-400"> kg</span></div>
-                  <div className="text-[10px] text-slate-500">per 1 ripetizione</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">{byReps ? 'Ultima volta' : 'Massimale stim.'}</div>
+                  <div className="text-lg font-black text-white font-mono mt-0.5">
+                    {byReps ? formatSetShort(history[0].bestSet, history[0].unit) : <>{formatKg(best1RM)}<span className="text-xs text-slate-400"> kg</span></>}
+                  </div>
+                  <div className="text-[10px] text-slate-500">{byReps ? formatShortDate(history[0].date) : 'per 1 ripetizione'}</div>
                 </div>
                 <div className="p-3 rounded-2xl bg-slate-950/70 border border-slate-800">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Sessioni</div>
@@ -235,7 +243,7 @@ export const ExerciseProgressSheet: React.FC<ExerciseProgressSheetProps> = ({
 
               {history.length >= 2 && (
                 <div className="p-3 rounded-2xl bg-slate-950/70 border border-slate-800">
-                  <div className="grid grid-cols-2 p-0.5 bg-slate-900 border border-slate-800 rounded-xl mb-2">
+                  {!byReps && <div className="grid grid-cols-2 p-0.5 bg-slate-900 border border-slate-800 rounded-xl mb-2">
                     {(['max', 'est'] as const).map((m) => (
                       <button
                         key={m}
@@ -245,8 +253,8 @@ export const ExerciseProgressSheet: React.FC<ExerciseProgressSheetProps> = ({
                         {m === 'max' ? 'Peso massimo' : 'Massimale stimato'}
                       </button>
                     ))}
-                  </div>
-                  <ProgressChart key={metric} entries={history} metric={metric} />
+                  </div>}
+                  <ProgressChart key={metric} entries={history} metric={byReps ? 'reps' : metric} />
                 </div>
               )}
 
@@ -263,7 +271,7 @@ export const ExerciseProgressSheet: React.FC<ExerciseProgressSheetProps> = ({
                     <div className="flex flex-wrap gap-1.5 mt-2">
                       {h.sets.map((s, j) => (
                         <span key={j} className="text-[11px] px-2 py-0.5 rounded-lg font-mono bg-slate-900 border border-slate-700/80 text-slate-200">
-                          {formatKg(s.weight)}×{s.reps}
+                          {formatSetShort(s, h.unit)}
                         </span>
                       ))}
                     </div>

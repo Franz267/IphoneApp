@@ -17,7 +17,10 @@ import {
   ArrowDown,
   Target,
   History,
-  StickyNote
+  StickyNote,
+  Flame,
+  Link2,
+  Unlink
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
@@ -29,7 +32,8 @@ import {
 } from '../../types';
 import { soundManager } from '../../utils/audio';
 import { ExercisePicker, CATEGORY_LABELS } from './ExercisePicker';
-import { formatKg, formatShortDate, getLastPerformance, getLastSessionFor, newId, shouldIncreaseWeight, topOfRange } from '../../utils/workoutHelpers';
+import { formatKg, formatSetLong, formatSetShort, formatShortDate, getLastPerformance, getLastSessionFor, newId, shouldIncreaseWeight, shouldRestAfter, topOfRange } from '../../utils/workoutHelpers';
+import { sessionVolume } from '../../utils/insights';
 import { NumberField } from '../NumberField';
 import { BottomSheet } from '../DietTab/BottomSheet';
 import { ExerciseProgressSheet } from '../ExerciseProgressSheet';
@@ -133,6 +137,38 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     });
   };
 
+  // Serie leggera in cima, a metà peso: non conta per record e volume
+  const handleAddWarmup = (exerciseId: string) => {
+    triggerHaptic(12);
+    save(workout.exercises.map(ex => {
+      if (ex.id !== exerciseId) return ex;
+      const work = ex.sets.find(s => !s.isWarmup);
+      const at = ex.sets.filter(s => s.isWarmup).length;
+      const warmup: WorkoutSet = {
+        id: newId('set'),
+        setNumber: at + 1,
+        weight: work ? Math.round((work.weight * 0.5) / 2.5) * 2.5 : 0,
+        reps: work ? work.reps : 10,
+        completed: false,
+        isWarmup: true
+      };
+      const sets = [...ex.sets.slice(0, at), warmup, ...ex.sets.slice(at)];
+      return { ...ex, sets: sets.map((s, i) => ({ ...s, setNumber: i + 1 })) };
+    }));
+  };
+
+  const handleToggleWarmup = (exerciseId: string, setId: string) => {
+    triggerHaptic(8);
+    save(workout.exercises.map(ex =>
+      ex.id !== exerciseId ? ex : { ...ex, sets: ex.sets.map(s => (s.id === setId ? { ...s, isWarmup: !s.isWarmup } : s)) }
+    ));
+  };
+
+  const handleToggleSuperset = (exerciseId: string) => {
+    triggerHaptic(12);
+    save(workout.exercises.map(ex => (ex.id === exerciseId ? { ...ex, supersetWithNext: !ex.supersetWithNext } : ex)));
+  };
+
   const handleToggleSetCompleted = (exerciseId: string, setId: string) => {
     let nowCompleted = false;
     let restSeconds = defaultRestSeconds;
@@ -153,7 +189,8 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       triggerHaptic(20);
       if (soundEnabled) soundManager.playCheck();
       // Il timer riparte da capo a ogni serie spuntata, con il recupero dell'esercizio
-      onStartRest(restSeconds);
+      // (in una superserie si riposa solo a giro finito)
+      if (shouldRestAfter(updatedExercises, exerciseId, setId)) onStartRest(restSeconds);
     } else {
       triggerHaptic(8);
     }
@@ -233,7 +270,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const handleApplyWeight = (exerciseId: string, weight: number) => {
     triggerHaptic(12);
     save(workout.exercises.map(ex =>
-      ex.id !== exerciseId ? ex : { ...ex, sets: ex.sets.map(s => (s.completed ? s : { ...s, weight })) }
+      ex.id !== exerciseId ? ex : { ...ex, sets: ex.sets.map(s => (s.completed || s.isWarmup ? s : { ...s, weight })) }
     ));
   };
 
@@ -243,14 +280,16 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const handleSwapExercise = (exerciseId: string, exDef: ExerciseDefinition) => {
     triggerHaptic(12);
     const last = getLastPerformance(pastSessions, exDef.id, scope);
-    const withLast = (sets: WorkoutSet[]) =>
-      sets.map((s, i) => {
+    const withLast = (all: WorkoutSet[]) =>
+      // Il riscaldamento era per l'esercizio di prima: al nuovo passano le serie vere
+      (all.some(s => !s.isWarmup) ? all.filter(s => !s.isWarmup) : all).map((s, i) => {
         const p = last ? last[Math.min(i, last.length - 1)] : null;
         return {
           ...s,
           id: newId('set') + '_' + i,
           setNumber: i + 1,
           completed: false,
+          isWarmup: undefined,
           // Mai fatto: niente pesi presi dall'esercizio di prima, il peso lo scrivi tu
           ...(p ? { weight: p.weight, reps: p.reps } : { weight: 0 })
         };
@@ -265,12 +304,13 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         exerciseId: exDef.id,
         name: exDef.name,
         category: exDef.category,
+        unit: exDef.unit,
         sets: withLast(todo.length > 0 ? todo : [ex.sets[ex.sets.length - 1]])
       };
       if (done.length === 0) {
         out.push({ ...swapped, id: ex.id });
       } else {
-        out.push({ ...ex, sets: done.map((s, i) => ({ ...s, setNumber: i + 1 })) });
+        out.push({ ...ex, supersetWithNext: undefined, sets: done.map((s, i) => ({ ...s, setNumber: i + 1 })) });
         out.push({ ...swapped, id: newId('we') });
       }
     }
@@ -306,6 +346,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       exerciseId: exDef.id,
       name: exDef.name,
       category: exDef.category,
+      unit: exDef.unit,
       sets
     };
 
@@ -316,14 +357,6 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const handleFinish = () => {
     const doneSets = workout.exercises.reduce((n, ex) => n + ex.sets.filter(s => s.completed).length, 0);
     if (doneSets === 0 && !confirm("Non hai spuntato nessuna serie. Salvare comunque l'allenamento?")) return;
-    let volume = 0;
-    workout.exercises.forEach(ex => {
-      ex.sets.forEach(s => {
-        if (s.completed) {
-          volume += (s.weight || 0) * (s.reps || 0);
-        }
-      });
-    });
 
     triggerHaptic(35);
     try {
@@ -345,7 +378,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       completed: true,
       endTime: Date.now(),
       durationSeconds: elapsedSeconds,
-      totalVolumeKg: Math.round(volume)
+      totalVolumeKg: sessionVolume(workout)
     });
   };
 
@@ -361,6 +394,11 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
           : []),
         { icon: Pencil, label: 'Rinomina', onClick: () => setRenaming({ weId: menuExercise.id, name: menuExercise.name, everywhere: true }) },
         { icon: Repeat, label: 'Cambia esercizio (macchina occupata?)', onClick: () => setSwapFor(menuExercise.id) },
+        ...(menuIndex < workout.exercises.length - 1
+          ? [menuExercise.supersetWithNext
+              ? { icon: Unlink, label: 'Sciogli la superserie', onClick: () => handleToggleSuperset(menuExercise.id) }
+              : { icon: Link2, label: 'Superserie con il prossimo', onClick: () => handleToggleSuperset(menuExercise.id) }]
+          : []),
         ...(menuIndex > 0 ? [{ icon: ChevronUp, label: 'Sposta su', onClick: () => handleMoveExercise(menuExercise.id, -1) }] : []),
         ...(menuIndex < workout.exercises.length - 1 ? [{ icon: ChevronDown, label: 'Sposta giù', onClick: () => handleMoveExercise(menuExercise.id, 1) }] : []),
         { icon: Trash2, label: 'Togli da questo allenamento', danger: true, onClick: () => handleRemoveExercise(menuExercise.id) }
@@ -430,14 +468,20 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
             </button>
           </div>
         ) : (
-          workout.exercises.map((exercise) => {
+          workout.exercises.map((exercise, exIndex) => {
             const lastSession = getLastSessionFor(pastSessions, exercise.exerciseId, scope);
             const last = lastSession ? lastSession.sets : null;
             const top = topOfRange(exercise.targetReps);
-            const suggestIncrease = shouldIncreaseWeight(last, exercise.targetReps, exercise.sets.length);
+            const unit = exercise.unit ?? 'reps';
+            const workCount = exercise.sets.filter(s => !s.isWarmup).length;
+            const suggestIncrease = unit === 'reps' && shouldIncreaseWeight(last, exercise.targetReps, workCount);
+            const increment = exercisesLibrary.find(e => e.id === exercise.exerciseId)?.increment ?? 2.5;
+            const nextWeight = last ? Math.round((last[0].weight + increment) * 100) / 100 : 0;
+            const linkedNext = !!exercise.supersetWithNext && exIndex < workout.exercises.length - 1;
             const doneCount = exercise.sets.filter(s => s.completed).length;
             return (
-              <div key={exercise.id} className="ios-glass-card rounded-2xl p-4 shadow-xl">
+              <React.Fragment key={exercise.id}>
+              <div className={`ios-glass-card rounded-2xl p-4 shadow-xl ${linkedNext || workout.exercises[exIndex - 1]?.supersetWithNext ? 'ring-1 ring-sky-400/50' : ''}`}>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <button
                     onClick={() => { triggerHaptic(8); setProgressFor({ exerciseId: exercise.exerciseId, name: exercise.name }); }}
@@ -451,7 +495,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                       </span>
                       {exercise.targetReps && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-300">
-                          <Target className="w-3 h-3" /> {exercise.sets.length} × {exercise.targetReps}
+                          <Target className="w-3 h-3" /> {workCount} × {exercise.targetReps}{unit === 'seconds' ? ' s' : unit === 'minutes' ? ' min' : ''}
                         </span>
                       )}
                       <span className="text-[10px] font-bold text-slate-500">{doneCount}/{exercise.sets.length} fatte</span>
@@ -495,7 +539,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                         <div key={s.id + '_' + i} className="flex items-baseline gap-1.5 px-2 py-1.5 rounded-lg bg-slate-800/70">
                           <span className="text-[11px] font-bold text-slate-400">{i + 1}ª serie</span>
                           <span className="text-[13px] font-extrabold text-white font-mono">
-                            {s.weight > 0 ? `${formatKg(s.weight)} kg × ${s.reps}` : `${s.reps} rip.`}
+                            {formatSetLong(s, unit)}
                           </span>
                         </div>
                       ))}
@@ -510,14 +554,14 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                     <ArrowUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span className="flex-1">
                       L'ultima volta hai chiuso tutte le serie a {top} con {formatKg(last[0].weight)} kg:
-                      oggi prova <strong className="text-white">+2,5 kg</strong>.
+                      oggi prova <strong className="text-white">+{formatKg(increment)} kg</strong>.
                     </span>
-                    {exercise.sets.some(s => !s.completed && s.weight !== last[0].weight + 2.5) && (
+                    {exercise.sets.some(s => !s.completed && !s.isWarmup && s.weight !== nextWeight) && (
                       <button
-                        onClick={() => handleApplyWeight(exercise.id, last[0].weight + 2.5)}
+                        onClick={() => handleApplyWeight(exercise.id, nextWeight)}
                         className="shrink-0 px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs active:scale-95 transition"
                       >
-                        Metti {formatKg(last[0].weight + 2.5)}
+                        Metti {formatKg(nextWeight)}
                       </button>
                     )}
                   </div>
@@ -528,13 +572,15 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   <span className="col-span-1 text-center">#</span>
                   <span className="col-span-3 text-center">Ultima</span>
                   <span className="col-span-3 text-center">Kg</span>
-                  <span className="col-span-3 text-center">Reps</span>
+                  <span className="col-span-3 text-center">{unit === 'seconds' ? 'Secondi' : unit === 'minutes' ? 'Minuti' : 'Reps'}</span>
                   <span className="col-span-2 text-center">Fatto</span>
                 </div>
 
                 <div className="space-y-1.5">
                   {exercise.sets.map((set, i) => {
-                    const prev = last ? last[i] : undefined;
+                    // Il riscaldamento non si confronta: la numerazione conta solo le serie vere
+                    const workIndex = exercise.sets.slice(0, i).filter(s => !s.isWarmup).length;
+                    const prev = last && !set.isWarmup ? last[workIndex] : undefined;
                     const better = !!prev && (set.weight > prev.weight || (set.weight === prev.weight && set.reps > prev.reps));
                     const worse = !!prev && (set.weight < prev.weight || (set.weight === prev.weight && set.reps < prev.reps));
                     return (
@@ -546,9 +592,14 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                             : 'bg-slate-900/60 border border-slate-800/80'
                         }`}
                       >
-                        <div className="col-span-1 text-center font-bold text-xs text-slate-400 font-mono">
-                          {set.setNumber}
-                        </div>
+                        {/* Tocca il numero per segnare la serie come riscaldamento */}
+                        <button
+                          onClick={() => handleToggleWarmup(exercise.id, set.id)}
+                          aria-label={set.isWarmup ? 'Riscaldamento: tocca per farla contare' : `Serie ${workIndex + 1}: tocca per segnarla come riscaldamento`}
+                          className={`col-span-1 h-10 rounded-lg text-center font-bold text-xs font-mono active:bg-slate-800 ${set.isWarmup ? 'text-orange-400' : 'text-slate-400'}`}
+                        >
+                          {set.isWarmup ? 'R' : workIndex + 1}
+                        </button>
 
                         {/* Serie dell'ultima volta: toccala per copiarla */}
                         <button
@@ -559,7 +610,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                         >
                           {prev ? (
                             <>
-                              <span>{formatKg(prev.weight)}×{prev.reps}</span>
+                              <span>{formatSetShort(prev, unit)}</span>
                               {better && <ArrowUp className="w-3 h-3 text-emerald-400 shrink-0" aria-label="meglio dell'ultima volta" />}
                               {worse && <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" aria-label="sotto l'ultima volta" />}
                             </>
@@ -584,7 +635,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                             decimals={false}
                             onValueChange={(v) => handleUpdateSet(exercise.id, set.id, 'reps', v)}
                             placeholder="0"
-                            aria-label={`Ripetizioni serie ${set.setNumber}`}
+                            aria-label={`${unit === 'seconds' ? 'Secondi' : unit === 'minutes' ? 'Minuti' : 'Ripetizioni'} serie ${set.setNumber}`}
                             className="w-full text-center h-10 font-bold text-[16px] text-white bg-transparent outline-none font-mono"
                           />
                         </div>
@@ -615,6 +666,13 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                     <Plus className="w-4 h-4" />
                     <span>Aggiungi Serie</span>
                   </button>
+                  <button
+                    onClick={() => handleAddWarmup(exercise.id)}
+                    className="flex items-center gap-1 text-xs font-bold text-orange-400 py-1.5 px-2 rounded-xl active:scale-95 transition"
+                  >
+                    <Flame className="w-3.5 h-3.5" />
+                    <span>Riscaldamento</span>
+                  </button>
 
                   {exercise.sets.length > 1 && (
                     <button
@@ -626,6 +684,13 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   )}
                 </div>
               </div>
+              {linkedNext && (
+                <div className="!my-1.5 flex items-center justify-center gap-1.5 text-xs font-bold text-sky-300">
+                  <Link2 className="w-3.5 h-3.5" />
+                  Superserie: passa subito al prossimo
+                </div>
+              )}
+              </React.Fragment>
             );
           })
         )}

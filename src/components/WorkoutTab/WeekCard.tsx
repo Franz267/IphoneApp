@@ -1,13 +1,18 @@
-import React, { useMemo } from 'react';
-import { Check, Flame } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Flame } from 'lucide-react';
 import { WorkoutSession } from '../../types';
-import { getWeekOverview } from '../../utils/insights';
+import { getMuscleSets, getWeekOverview } from '../../utils/insights';
+import { haptic } from '../../utils/platform';
+import { CATEGORY_LABELS } from './ExercisePicker';
 
 const DAY_LETTERS = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
 
 // La settimana in un colpo d'occhio: giorni allenati e settimane di fila
 export const WeekCard: React.FC<{ sessions: WorkoutSession[] }> = ({ sessions }) => {
   const week = useMemo(() => getWeekOverview(sessions), [sessions]);
+  const muscles = useMemo(() => getMuscleSets(sessions), [sessions]);
+  const [open, setOpen] = useState(false);
+  const top = Math.max(10, ...muscles.map((m) => Math.max(m.sets, m.previous)));
 
   return (
     <div className="ios-glass-card rounded-2xl p-4 shadow-lg">
@@ -45,6 +50,32 @@ export const WeekCard: React.FC<{ sessions: WorkoutSession[] }> = ({ sessions })
           </div>
         ))}
       </div>
+
+      <button
+        onClick={() => { haptic(8); setOpen(!open); }}
+        aria-expanded={open}
+        className="mt-3 -mb-1 w-full min-h-10 flex items-center justify-between text-xs font-bold text-slate-300 border-t border-slate-800/80 pt-2"
+      >
+        Serie per muscolo
+        {open ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          {muscles.map((m) => (
+            <div key={m.category} className="flex items-center gap-3 text-xs">
+              <span className="w-16 shrink-0 font-bold text-slate-300">{CATEGORY_LABELS[m.category]}</span>
+              <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div className="h-full rounded-full bg-emerald-400" style={{ width: `${(m.sets / top) * 100}%` }} />
+              </div>
+              <span className="w-24 shrink-0 text-right font-mono">
+                <span className="font-bold text-white">{m.sets}</span>
+                <span className="text-slate-400"> · prima {m.previous}</span>
+              </span>
+            </div>
+          ))}
+          <p className="text-[11px] text-slate-400">Serie fatte questa settimana e, dopo il punto, quella prima. Il riscaldamento non conta.</p>
+        </div>
+      )}
     </div>
   );
 };

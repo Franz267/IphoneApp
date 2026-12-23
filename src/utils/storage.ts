@@ -36,7 +36,10 @@ const STORAGE_KEYS = {
   FRANZ_EXERCISES_CLEANED: 'fitpulse_franz_exercises_cleaned',
   // Quando è stato salvato l'ultimo backup, e fino a quando non riproporlo
   LAST_BACKUP: 'fitpulse_last_backup',
-  BACKUP_SNOOZE: 'fitpulse_backup_snooze'
+  BACKUP_SNOOZE: 'fitpulse_backup_snooze',
+  // Recupero in corso: resta se il telefono chiude l'app
+  REST: 'fitpulse_rest',
+  REST_PUSH: 'fitpulse_rest_push'
 };
 
 export type PhoneOwner = 'franz' | 'altro';
@@ -55,11 +58,26 @@ function safeGet<T>(key: string, fallback: T): T {
   }
 }
 
+// Avvisa App quando il telefono non riesce più a salvare (memoria piena), e quando torna a farlo:
+// prima l'errore finiva solo in console e il dato sembrava registrato
+let writeFailed = false;
+const listeners = new Set<(failed: boolean) => void>();
+export function onStorageFailure(cb: (failed: boolean) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+function setWriteFailed(failed: boolean) {
+  if (failed === writeFailed) return;
+  writeFailed = failed;
+  listeners.forEach((l) => l(failed));
+}
+
 function safeSet<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (e) {
     console.error(`Failed to write ${key}`, e);
+    setWriteFailed(true);
   }
 }
 
@@ -177,6 +195,26 @@ export const Storage = {
     safeSet(STORAGE_KEYS.ACTIVE_WORKOUT, workout);
   },
 
+  // --- RECUPERO IN CORSO ---
+  getRest<T>(): T | null {
+    return safeGet<T | null>(STORAGE_KEYS.REST, null);
+  },
+  saveRest(rest: unknown): void {
+    if (rest) safeSet(STORAGE_KEYS.REST, rest);
+    else localStorage.removeItem(STORAGE_KEYS.REST);
+  },
+  getRestPush(): boolean {
+    return safeGet<boolean>(STORAGE_KEYS.REST_PUSH, false);
+  },
+  setRestPush(on: boolean): void {
+    safeSet(STORAGE_KEYS.REST_PUSH, on);
+  },
+  // Riprova a salvare tutto quello che è a schermo; l'avviso sparisce solo se riesce
+  retryWrites(write: () => void): void {
+    setWriteFailed(false);
+    write();
+  },
+
   // --- COMPLETED WORKOUT SESSIONS ---
   getSessions(): WorkoutSession[] {
     return safeGet<WorkoutSession[]>(STORAGE_KEYS.SESSIONS, []);
@@ -254,6 +292,12 @@ export const Storage = {
   saveWeightRecord(record: WeightRecord): WeightRecord[] {
     const all = this.getWeightRecords().filter(r => r.date !== record.date);
     const updated = [...all, record].sort((a, b) => a.date.localeCompare(b.date));
+    safeSet(STORAGE_KEYS.WEIGHT_RECORDS, updated);
+    return updated;
+  },
+
+  deleteWeightRecord(date: string): WeightRecord[] {
+    const updated = this.getWeightRecords().filter(r => r.date !== date);
     safeSet(STORAGE_KEYS.WEIGHT_RECORDS, updated);
     return updated;
   },

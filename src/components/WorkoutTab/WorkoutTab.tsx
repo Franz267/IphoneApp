@@ -351,7 +351,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
       </div>
 
       {/* Recent Workouts Widget */}
-      <div>
+      {totalWorkouts > 0 && <div>
         <div className="flex items-center justify-between mb-3 px-1">
           <div className="flex items-center gap-2">
             <Clock className="w-5 h-5 text-emerald-400" />
@@ -396,7 +396,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {libraryOpen && (
         <ExerciseLibraryModal

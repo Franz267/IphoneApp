@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitpulse-pwa-v12';
+const CACHE_NAME = 'fitpulse-pwa-v13';
 
 const STATIC_ASSETS = [
   './',
@@ -45,6 +45,8 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+  // Solo i file dell'app: le ricerche dei codici a barre vanno dritte in rete
+  if (url.origin !== self.location.origin) return;
   const isHTML = event.request.mode === 'navigate' || 
                 url.pathname.endsWith('.html') || 
                 url.pathname.endsWith('/') || 
@@ -87,5 +89,28 @@ self.addEventListener('fetch', (event) => {
         return networkResponse;
       });
     })
+  );
+});
+
+// Fine recupero: la notifica arriva dal server all'ora giusta, anche a schermo bloccato.
+// Va sempre mostrata: l'iPhone toglie il permesso a chi riceve avvisi senza mostrarli.
+self.addEventListener('push', (event) => {
+  event.waitUntil(
+    self.registration.showNotification('Recupero finito', {
+      body: 'Tocca alla prossima serie.',
+      icon: './icon-192.png',
+      tag: 'fitpulse-rest',
+      renotify: true,
+      vibrate: [200, 100, 200]
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) =>
+      list.length > 0 ? list[0].focus() : self.clients.openWindow('./')
+    )
   );
 });

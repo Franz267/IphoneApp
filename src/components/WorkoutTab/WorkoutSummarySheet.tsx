@@ -2,7 +2,7 @@ import React from 'react';
 import { ArrowUp, Trophy } from 'lucide-react';
 import { WorkoutSession } from '../../types';
 import { NewRecord } from '../../utils/insights';
-import { formatKg, formatShortDate } from '../../utils/workoutHelpers';
+import { formatAmount, formatKg, formatShortDate, isWorkSet } from '../../utils/workoutHelpers';
 import { BottomSheet } from '../DietTab/BottomSheet';
 
 export interface WorkoutSummary {
@@ -19,7 +19,7 @@ interface WorkoutSummarySheetProps {
 // Com'è andata, appena tocchi "Termina"
 export const WorkoutSummarySheet: React.FC<WorkoutSummarySheetProps> = ({ summary, onClose }) => {
   const { session, records, previous } = summary;
-  const doneSets = session.exercises.reduce((n, ex) => n + ex.sets.filter((s) => s.completed).length, 0);
+  const doneSets = session.exercises.reduce((n, ex) => n + ex.sets.filter(isWorkSet).length, 0);
   const diff = previous ? session.totalVolumeKg - previous.totalVolumeKg : 0;
 
   const tiles = [
@@ -78,12 +78,13 @@ export const WorkoutSummarySheet: React.FC<WorkoutSummarySheetProps> = ({ summar
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-white">{r.name}</div>
                   <div className="text-[11px] text-slate-400">
-                    {r.kind === 'weight' ? 'Peso massimo' : 'Massimale stimato'}, prima {formatKg(r.before)} kg
+                    {r.kind === 'weight' ? 'Peso massimo' : r.kind === 'est' ? 'Massimale stimato' : r.unit === 'reps' ? 'Più ripetizioni' : 'Più tempo'}, prima{' '}
+                    {r.kind === 'reps' ? formatAmount(r.before, r.unit) : `${formatKg(r.before)} kg`}
                   </div>
                 </div>
                 <div className="shrink-0 flex items-center gap-1 text-base font-black font-mono text-amber-300">
                   <ArrowUp className="w-4 h-4" />
-                  {formatKg(r.value)} kg
+                  {r.kind === 'reps' ? (r.unit === 'reps' ? `${r.value} rip.` : formatAmount(r.value, r.unit)) : `${formatKg(r.value)} kg`}
                 </div>
               </div>
             ))}

@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { localDateStr } from './utils/date';
-import { getLastPerformance, newId } from './utils/workoutHelpers';
+import { getLastPerformance, getLastWarmups, newId } from './utils/workoutHelpers';
 import { getLastSessionOfRoutine, getNewRecords } from './utils/insights';
 import { clearLocationHash, readRoutineFromLocationHash, SharedRoutinePayload } from './utils/share';
-import { isFranzRoutineId, PhoneOwner, Storage } from './utils/storage';
+import { isFranzRoutineId, onStorageFailure, PhoneOwner, Storage } from './utils/storage';
 import {
   DailyDietLog,
   ExerciseDefinition,
@@ -22,7 +22,8 @@ import { DietTab } from './components/DietTab/DietTab';
 import { HistoryTab } from './components/HistoryTab/HistoryTab';
 import { SettingsTab } from './components/SettingsTab/SettingsTab';
 import { OwnerSheet } from './components/OwnerSheet';
-import { RestTimerOverlay, RestTimerState, startRest } from './components/WorkoutTab/RestTimerOverlay';
+import { restorableRest, RestTimerOverlay, RestTimerState, startRest } from './components/WorkoutTab/RestTimerOverlay';
+import { cancelRestPush, scheduleRestPush } from './utils/restPush';
 import { WorkoutSummary, WorkoutSummarySheet } from './components/WorkoutTab/WorkoutSummarySheet';
 
 export default function App() {
@@ -67,7 +68,19 @@ export default function App() {
   const [workoutOpen, setWorkoutOpen] = useState<boolean>(() => Storage.getActiveWorkout() !== null);
 
   // Recupero tra le serie: sta qui per continuare anche con l'allenamento ridotto
-  const [rest, setRest] = useState<RestTimerState | null>(null);
+  const [rest, setRest] = useState<RestTimerState | null>(() =>
+    Storage.getActiveWorkout() ? restorableRest(Storage.getRest<RestTimerState>()) : null
+  );
+  useEffect(() => {
+    Storage.saveRest(rest);
+    // Con le notifiche accese, il telefono avvisa anche a schermo bloccato
+    if (rest && rest.pausedLeft === null) scheduleRestPush(rest.endAt);
+    else cancelRestPush();
+  }, [rest]);
+
+  // Memoria del telefono piena: si dice subito, invece di far credere che sia salvato
+  const [storageFull, setStorageFull] = useState(false);
+  useEffect(() => onStorageFailure(setStorageFull), []);
   // Riepilogo mostrato dopo "Termina"
   const [summary, setSummary] = useState<WorkoutSummary | null>(null);
 
@@ -135,7 +148,8 @@ export default function App() {
       // Si riparte dai pesi dell'ultima volta di questa scheda (o dello stesso esercizio
       // altrove); se è la prima volta, da quelli scritti nella scheda
       const last = getLastPerformance(sessions, re.exerciseId, { routineId: routine.id, title: routine.name });
-      const sets = Array.from({ length: setsCount }, (_, i) => {
+      const warmups = getLastWarmups(sessions, re.exerciseId, { routineId: routine.id, title: routine.name });
+      const workSets = Array.from({ length: setsCount }, (_, i) => {
         const prev = last ? last[Math.min(i, last.length - 1)] : null;
         return {
           id: newId('set') + '_' + i,
@@ -145,12 +159,18 @@ export default function App() {
           completed: false
         };
       });
+      const sets = [
+        ...warmups.map((w, i) => ({ id: newId('set') + '_r' + i, setNumber: 0, weight: w.weight, reps: w.reps, completed: false, isWarmup: true })),
+        ...workSets
+      ].map((s, i) => ({ ...s, setNumber: i + 1 }));
 
       return {
         id: 'we_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         exerciseId: re.exerciseId,
         name: exDef ? exDef.name : 'Esercizio',
         category: exDef ? exDef.category : ('altro' as MuscleCategory),
+        unit: exDef?.unit,
+        supersetWithNext: re.supersetWithNext,
         targetReps: re.targetReps,
         sets
       };
@@ -289,13 +309,17 @@ export default function App() {
     const lib = Storage.getExercises().map(e => (e.id === updated.id ? updated : e));
     Storage.saveExercises(lib);
     setExercisesLibrary(lib);
-    // La categoria si aggiorna anche nello storico, per i filtri
+    // Categoria e tipo (ripetizioni/tempo) si aggiornano anche nello storico
     const sess = Storage.getSessions().map(s => ({
       ...s,
-      exercises: s.exercises.map(ex => (ex.exerciseId === updated.id ? { ...ex, category: updated.category } : ex))
+      exercises: s.exercises.map(ex => (ex.exerciseId === updated.id ? { ...ex, category: updated.category, unit: updated.unit } : ex))
     }));
     Storage.saveSessions(sess);
     setSessions(sess);
+    setActiveWorkout(w => w && {
+      ...w,
+      exercises: w.exercises.map(ex => (ex.exerciseId === updated.id ? { ...ex, category: updated.category, unit: updated.unit } : ex))
+    });
   };
 
   const handleSaveExerciseNote = (id: string, note: string) => {
@@ -336,6 +360,25 @@ export default function App() {
     // Also update profile current weight
     handleUpdateProfile({ ...profile, currentWeightKg: weightKg });
   };
+
+  // Correzione di una pesata già registrata (weightKg null = eliminata)
+  const handleEditWeightRecord = (date: string, weightKg: number | null) => {
+    const updated = weightKg === null ? Storage.deleteWeightRecord(date) : Storage.saveWeightRecord({ date, weightKg });
+    setWeightRecords(updated);
+    handleUpdateProfile({ ...profile, currentWeightKg: updated[updated.length - 1]?.weightKg });
+  };
+
+  const handleRetryStorage = () =>
+    Storage.retryWrites(() => {
+      Storage.saveSessions(sessions);
+      Storage.saveActiveWorkout(activeWorkout);
+      Storage.saveRoutines(routines);
+      Storage.saveExercises(exercisesLibrary);
+      Storage.saveSavedFoods(savedFoods);
+      Storage.saveProfile(profile);
+      Storage.saveDietLog(currentDate, dietLog);
+      weightRecords.forEach(r => Storage.saveWeightRecord(r));
+    });
 
   // Import di una scheda condivisa (link o codice incollato)
   function handleImportSharedRoutine(shared: SharedRoutinePayload): boolean {
@@ -420,6 +463,7 @@ export default function App() {
             dietLog={dietLog}
             profile={profile}
             savedFoods={savedFoods}
+            weightRecords={weightRecords}
             onDateChange={setCurrentDate}
             onUpdateDietLog={handleUpdateDietLog}
             onSaveNewFavoriteFood={handleSaveNewFavoriteFood}
@@ -435,6 +479,7 @@ export default function App() {
             onDeleteSession={handleDeleteSession}
             onUpdateSession={handleUpdateSession}
             onAddWeightRecord={handleAddWeightRecord}
+            onEditWeightRecord={handleEditWeightRecord}
           />
         )}
 
@@ -476,6 +521,17 @@ export default function App() {
       )}
 
       {summary && <WorkoutSummarySheet summary={summary} onClose={() => setSummary(null)} />}
+
+      {storageFull && (
+        <div role="alert" className="fixed left-3 right-3 top-[calc(env(safe-area-inset-top,0px)+0.5rem)] z-[90] max-w-md mx-auto p-3 pl-4 rounded-2xl bg-red-950 border border-red-500/60 shadow-2xl flex items-center gap-3">
+          <span className="flex-1 text-xs font-semibold text-red-100">
+            Memoria del telefono piena: le ultime modifiche non sono salvate. Libera spazio senza chiudere l'app, poi tocca Riprova.
+          </span>
+          <button onClick={handleRetryStorage} className="shrink-0 px-3.5 py-2.5 rounded-xl bg-red-500 text-white font-black text-xs active:scale-95 transition">
+            Riprova
+          </button>
+        </div>
+      )}
 
       {/* Avviso dopo aver scartato un allenamento, con "Ripristina" */}
       {discarded && !activeWorkout && (

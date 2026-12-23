@@ -35,6 +35,9 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          VITE_PUSH_SERVER: ${{ vars.VITE_PUSH_SERVER }}
+          VITE_PUSH_KEY: ${{ vars.VITE_PUSH_KEY }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v4

@@ -12,12 +12,13 @@ import {
   Pencil
 } from 'lucide-react';
 import { ExerciseDefinition, WeightRecord, WorkoutSession } from '../../types';
-import { ExerciseHistoryEntry, formatKg, formatShortDate, getExerciseHistory } from '../../utils/workoutHelpers';
+import { bestEntry, ExerciseHistoryEntry, formatAmount, formatKg, formatSetLong, formatSetShort, formatShortDate, getExerciseHistory, isRecordEntry } from '../../utils/workoutHelpers';
 import { haptic } from '../../utils/platform';
 import { DeltaBadge, ExerciseProgressSheet } from '../ExerciseProgressSheet';
 import { NumberField } from '../NumberField';
 import { EditSessionSheet } from './EditSessionSheet';
 import { WeightChart } from './WeightChart';
+import { WeightRecordSheet } from './WeightRecordSheet';
 
 interface HistoryTabProps {
   sessions: WorkoutSession[];
@@ -26,6 +27,7 @@ interface HistoryTabProps {
   onDeleteSession: (id: string) => void;
   onUpdateSession: (session: WorkoutSession) => void;
   onAddWeightRecord: (weight: number) => void;
+  onEditWeightRecord: (date: string, weight: number | null) => void;
 }
 
 export const HistoryTab: React.FC<HistoryTabProps> = ({
@@ -34,8 +36,10 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   weightRecords,
   onDeleteSession,
   onUpdateSession,
-  onAddWeightRecord
+  onAddWeightRecord,
+  onEditWeightRecord
 }) => {
+  const [editingWeight, setEditingWeight] = useState<WeightRecord | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'workouts' | 'prs' | 'weight'>('workouts');
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [inputWeight, setInputWeight] = useState<number>(0);
@@ -71,7 +75,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
     const idx = h.findIndex((e) => e.sessionId === sessionId);
     if (idx < 0) return null;
     const older = h.slice(idx + 1);
-    const isRecord = older.length > 0 && h[idx].maxWeight > Math.max(...older.map((e) => e.maxWeight));
+    const isRecord = isRecordEntry(h[idx], older);
     return { cur: h[idx], prev: h[idx + 1], isRecord };
   };
 
@@ -80,10 +84,10 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
   const prList = Object.entries(historyByExercise)
     .map(([id, h]) => {
-      const record = h.reduce((b, e) => (e.maxWeight > b.maxWeight ? e : b));
+      const record = bestEntry(h)!;
       return { id, name: nameOf(id, lastNameById[id] ?? 'Esercizio'), record, latest: h[0], prev: h[1], count: h.length };
     })
-    .filter((r) => r.record.maxWeight > 0)
+    .filter((r) => r.record.maxWeight > 0 || r.record.bestSet.reps > 0)
     .sort((a, b) => a.name.localeCompare(b.name, 'it'));
 
   const handleSaveWeight = (e: React.FormEvent) => {
@@ -218,13 +222,14 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                     : 'bg-slate-900/60 text-slate-600 line-through'
                                 }`}
                               >
-                                {formatKg(st.weight)} kg × {st.reps}
+                                {st.isWarmup && <span className="text-orange-400">R </span>}
+                                {formatSetLong(st, ex.unit)}
                               </span>
                             ))}
                           </div>
                           {cmp?.prev && (
                             <div className="text-[10px] text-slate-500 mt-1 font-mono">
-                              Volta prima ({formatShortDate(cmp.prev.date)}): {cmp.prev.sets.map((x) => `${formatKg(x.weight)}×${x.reps}`).join(' · ')}
+                              Volta prima ({formatShortDate(cmp.prev.date)}): {cmp.prev.sets.map((x) => formatSetShort(x, ex.unit)).join(' · ')}
                             </div>
                           )}
                         </div>
@@ -264,7 +269,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               <span>I Tuoi Massimali Raggiunti</span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Il carico più pesante per ogni esercizio. Tocca un esercizio per vedere grafico e sessioni.
+              Il carico più pesante per ogni esercizio, o le ripetizioni e il tempo se è senza pesi. Tocca un esercizio per vedere grafico e sessioni.
             </p>
           </div>
 
@@ -278,15 +283,17 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 <div className="min-w-0">
                   <h4 className="font-bold text-sm text-white">{r.name}</h4>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    Ultima: {formatKg(r.latest.bestSet.weight)}×{r.latest.bestSet.reps} · {formatShortDate(r.latest.date)}
+                    Ultima: {formatSetShort(r.latest.bestSet, r.latest.unit)} · {formatShortDate(r.latest.date)}
                   </div>
                   <div className="mt-1"><DeltaBadge cur={r.latest} prev={r.prev} /></div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <div className="text-right">
-                    <div className="text-xl font-black font-mono text-emerald-400">{formatKg(r.record.maxWeight)} kg</div>
+                    <div className="text-xl font-black font-mono text-emerald-400">
+                      {r.record.maxWeight > 0 ? `${formatKg(r.record.maxWeight)} kg` : formatSetLong(r.record.bestSet, r.record.unit)}
+                    </div>
                     <span className="text-[10px] uppercase font-bold text-amber-400">
-                      Record × {r.record.bestSet.reps}
+                      Record{r.record.maxWeight > 0 ? ` × ${formatAmount(r.record.bestSet.reps, r.record.unit)}` : ''}
                     </span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-slate-500" />
@@ -350,10 +357,12 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
               Storico Pesate ({weightRecords.length})
             </h4>
-            {weightRecords.slice().reverse().map((r, idx) => (
-              <div
-                key={idx}
-                className="p-3 bg-slate-950/70 border border-slate-800/60 rounded-xl flex items-center justify-between"
+            {weightRecords.slice().reverse().map((r) => (
+              <button
+                key={r.date}
+                onClick={() => { haptic(8); setEditingWeight(r); }}
+                aria-label={`Correggi la pesata del ${r.date}`}
+                className="w-full active:bg-slate-800 transition p-3 bg-slate-950/70 border border-slate-800/60 rounded-xl flex items-center justify-between"
               >
                 <span className="text-xs text-slate-300">
                   {new Date(r.date).toLocaleDateString('it-IT', {
@@ -362,13 +371,22 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     month: 'short'
                   })}
                 </span>
-                <span className="font-mono font-bold text-sm text-emerald-400">
+                <span className="font-mono font-bold text-sm text-emerald-400 flex items-center gap-2">
                   {formatKg(r.weightKg)} kg
+                  <Pencil className="w-3.5 h-3.5 text-slate-500" />
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         </div>
+      )}
+      {editingWeight && (
+        <WeightRecordSheet
+          record={editingWeight}
+          onSave={(kg) => onEditWeightRecord(editingWeight.date, kg)}
+          onDelete={() => onEditWeightRecord(editingWeight.date, null)}
+          onClose={() => setEditingWeight(null)}
+        />
       )}
       {editingSession && (
         <EditSessionSheet

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
+import { X, Plus, Trash2, ChevronUp, ChevronDown, Link2 } from 'lucide-react';
 import { ExerciseDefinition, MuscleCategory, WorkoutRoutine } from '../../types';
+import { NumberField } from '../NumberField';
 import { ExercisePicker } from './ExercisePicker';
 
 interface RoutineManagerModalProps {
@@ -21,7 +22,7 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
   const [name, setName] = useState<string>(routineToEdit?.name || '');
   const [description, setDescription] = useState<string>(routineToEdit?.description || '');
   const [selectedExercises, setSelectedExercises] = useState<
-    { exerciseId: string; targetSets: number; targetReps: string; targetWeight?: number }[]
+    { exerciseId: string; targetSets: number; targetReps: string; targetWeight?: number; supersetWithNext?: boolean }[]
   >(routineToEdit?.exercises || []);
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -29,7 +30,7 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
   const handleAddExercise = (exerciseId: string) => {
     setSelectedExercises([
       ...selectedExercises,
-      { exerciseId, targetSets: 3, targetReps: '10' }
+      { exerciseId, targetSets: 3, targetReps: exercisesLibrary.find((e) => e.id === exerciseId)?.unit === 'seconds' ? '30' : '10' }
     ]);
     setPickerOpen(false);
   };
@@ -48,12 +49,22 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
 
   const handleUpdateExercise = (
     index: number,
-    field: 'targetSets' | 'targetReps' | 'targetWeight',
+    field: 'targetSets' | 'targetReps' | 'targetWeight' | 'supersetWithNext',
     val: any
   ) => {
     setSelectedExercises(
       selectedExercises.map((item, idx) => (idx === index ? { ...item, [field]: val } : item))
     );
+  };
+
+  // Uscendo con modifiche non salvate si chiede prima: un tocco sbagliato buttava la scheda
+  const handleClose = () => {
+    const dirty =
+      name !== (routineToEdit?.name || '') ||
+      description !== (routineToEdit?.description || '') ||
+      JSON.stringify(selectedExercises) !== JSON.stringify(routineToEdit?.exercises || []);
+    if (dirty && !confirm('Uscire senza salvare la scheda?')) return;
+    onClose();
   };
 
   const handleSave = () => {
@@ -69,7 +80,8 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
       id: routineToEdit?.id || 'routine_' + Date.now(),
       name: name.trim(),
       description: description.trim(),
-      exercises: selectedExercises
+      // Campo serie lasciato vuoto: 3
+      exercises: selectedExercises.map((e) => ({ ...e, targetSets: Math.min(20, e.targetSets || 3) }))
     };
     onSave(routine);
     onClose();
@@ -89,7 +101,8 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
             <p className="text-xs text-slate-400">Personalizza la tua routine</p>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
+            aria-label="Chiudi"
             className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center active:scale-90"
           >
             <X className="w-4 h-4" />
@@ -163,23 +176,16 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
                       <div className="flex items-center gap-2 mt-1 text-xs text-slate-400 flex-wrap">
                         <label className="flex items-center gap-1">
                           <span>Set:</span>
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min="1"
+                          <NumberField
+                            decimals={false}
+                            aria-label={`Serie esercizio ${idx + 1}`}
                             value={item.targetSets}
-                            onChange={(e) =>
-                              handleUpdateExercise(
-                                idx,
-                                'targetSets',
-                                parseInt(e.target.value, 10) || 1
-                              )
-                            }
+                            onValueChange={(v) => handleUpdateExercise(idx, 'targetSets', v)}
                             className="w-12 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-center text-white text-[16px]"
                           />
                         </label>
                         <label className="flex items-center gap-1">
-                          <span>Reps:</span>
+                          <span>{exDef?.unit === 'seconds' ? 'Secondi:' : exDef?.unit === 'minutes' ? 'Minuti:' : 'Reps:'}</span>
                           <input
                             type="text"
                             value={item.targetReps}
@@ -191,24 +197,28 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
                         </label>
                         <label className="flex items-center gap-1">
                           <span>Kg:</span>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.5"
-                            min="0"
+                          <NumberField
                             placeholder="—"
-                            value={item.targetWeight ?? ''}
-                            onChange={(e) =>
-                              handleUpdateExercise(
-                                idx,
-                                'targetWeight',
-                                e.target.value === '' ? undefined : parseFloat(e.target.value)
-                              )
-                            }
+                            aria-label={`Kg esercizio ${idx + 1}`}
+                            value={item.targetWeight ?? 0}
+                            onValueChange={(v) => handleUpdateExercise(idx, 'targetWeight', v || undefined)}
                             className="w-16 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-center text-white text-[16px]"
                           />
                         </label>
                       </div>
+                      {idx < selectedExercises.length - 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateExercise(idx, 'supersetWithNext', !item.supersetWithNext || undefined)}
+                          aria-pressed={!!item.supersetWithNext}
+                          className={`mt-2 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border active:scale-95 transition ${
+                            item.supersetWithNext ? 'border-sky-400/60 text-sky-300 bg-sky-500/10' : 'border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          {item.supersetWithNext ? 'In superserie con il prossimo' : 'Superserie con il prossimo'}
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-col">
@@ -249,7 +259,7 @@ export const RoutineManagerModal: React.FC<RoutineManagerModalProps> = ({
         {/* Bottom Save Action */}
         <div className="px-4 pt-3 border-t border-slate-800 flex gap-2">
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="flex-1 py-3.5 rounded-2xl bg-slate-800 text-slate-300 font-bold text-sm active:scale-95 transition"
           >
             Annulla

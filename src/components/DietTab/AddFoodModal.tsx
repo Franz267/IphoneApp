@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, Clock, Plus, Search, Star, X, Zap } from 'lucide-react';
+import { Check, ChevronLeft, Clock, Plus, ScanBarcode, Search, Star, X, Zap } from 'lucide-react';
 import { FoodItem, MealType, SavedFood } from '../../types';
 import { Storage } from '../../utils/storage';
 import { shiftLocalDate } from '../../utils/date';
 import { haptic } from '../../utils/platform';
+import { BarcodeProduct, NUTRIENT_LABELS } from '../../utils/barcode';
+import { BarcodeScanner } from './BarcodeScanner';
 import { BottomSheet } from './BottomSheet';
 import { MacroInline, NutritionPreview, PortionEditor } from './PortionEditor';
 import {
@@ -40,6 +42,10 @@ interface Candidate {
   uses: number; // volte negli ultimi 30 giorni
   usesInMeal: number; // di cui in questo pasto
   lastDate?: string;
+  // Solo per i prodotti letti dal codice a barre
+  note?: string;
+  warning?: string;
+  fromCustom?: boolean;
 }
 
 const HISTORY_DAYS = 30;
@@ -124,7 +130,7 @@ function buildCandidates(savedFoods: SavedFood[], currentDate: string, mealType:
   return { all, recent, favorites };
 }
 
-type View = 'list' | 'custom' | 'detail';
+type View = 'list' | 'custom' | 'detail' | 'scan';
 
 export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   mealType,
@@ -155,6 +161,9 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
   const [saveToFavorites, setSaveToFavorites] = useState(true);
+  // Si arriva dal codice a barre: cosa manca. In questo caso prima si completano
+  // i valori dell'etichetta (per 100 g) e poi si sceglie la quantità.
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
 
   // I giorni passati si rileggono solo all'apertura, quando cambiano i preferiti
   // e dopo ogni aggiunta (così "I più usati" resta aggiornato)
@@ -211,11 +220,31 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     setSelected(null);
   };
 
+  const goBack = () => {
+    if (view === 'detail' && selected?.fromCustom) {
+      setSelected(null);
+      setView('custom');
+    } else {
+      backToList();
+    }
+  };
+
+  const resetCustom = () => {
+    setName('');
+    setPortion('');
+    setCalories('');
+    setProtein('');
+    setCarbs('');
+    setFat('');
+    setScanNotice(null);
+  };
+
   const detailResult = selected ? applyPortion(selected.source, mult > 0 ? mult : 1) : null;
 
   const addSelected = () => {
     if (!selected || !detailResult || !(mult > 0)) return;
     addFood(toFoodItem(detailResult), saveSelected && !selected.saved);
+    if (selected.fromCustom) resetCustom();
     backToList();
   };
 
@@ -243,7 +272,64 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
 
   const openCustom = (prefillName: string) => {
     haptic(8);
+    if (scanNotice) resetCustom();
     setName(prefillName);
+    setView('custom');
+  };
+
+  // --- Codice a barre ---
+  const openScan = () => {
+    haptic(8);
+    setView('scan');
+  };
+
+  const handleScannedProduct = (product: BarcodeProduct) => {
+    const { per100, missing, unit, servingAmount } = product;
+    if (missing.length > 0 || !product.name) {
+      const show = (v: number | null, decimals = 1) => (v === null ? '' : fmt(v, decimals));
+      setName(product.name);
+      setPortion(`100${unit}`);
+      setCalories(show(per100.calories, 0));
+      setProtein(show(per100.protein));
+      setCarbs(show(per100.carbs));
+      setFat(show(per100.fat));
+      const lacks = [...(product.name ? [] : ['nome']), ...missing.map((k) => NUTRIENT_LABELS[k])].join(', ');
+      setScanNotice(
+        `Su Open Food Facts manca: ${lacks}. Completa con l’etichetta, valori per 100 ${unit}.` +
+          (missing.length > 0 ? ' Quello che lasci vuoto conta zero.' : '')
+      );
+      setView('custom');
+      return;
+    }
+    haptic(8);
+    setSelected({
+      key: `barcode_${product.code}`,
+      source: {
+        name: product.name,
+        portion: `100${unit}`,
+        calories: per100.calories!,
+        protein: per100.protein!,
+        carbs: per100.carbs!,
+        fat: per100.fat!
+      },
+      uses: 0,
+      usesInMeal: 0,
+      note:
+        'Valori di Open Food Facts.' +
+        (servingAmount ? ` Porzione indicata dal produttore: ${servingAmount} ${unit}.` : ''),
+      warning: product.warning
+    });
+    setMult(servingAmount ? servingAmount / 100 : 1);
+    setSaveSelected(false);
+    setConfirmDelete(false);
+    setView('detail');
+  };
+
+  const handleScanManual = (code: string) => {
+    haptic(8);
+    resetCustom();
+    setPortion('100g');
+    setScanNotice(`Codice ${code}: copia i valori dall’etichetta, per 100 g. Quello che lasci vuoto conta zero.`);
     setView('custom');
   };
 
@@ -251,21 +337,21 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     e.preventDefault();
     if (!customValid) return;
     const trimmed = name.trim();
-    const food = toFoodItem({
+    const source: PortionSource = {
       name: trimmed || 'Alimento veloce',
       portion: portion.trim() || '1 porzione',
       calories: roundKcal(customKcal),
       protein: roundMacro(p),
       carbs: roundMacro(c),
       fat: roundMacro(f)
-    });
-    addFood(food, saveToFavorites && !!trimmed);
-    setName('');
-    setPortion('');
-    setCalories('');
-    setProtein('');
-    setCarbs('');
-    setFat('');
+    };
+    if (scanNotice) {
+      openDetail({ key: 'barcode_custom', source, uses: 0, usesInMeal: 0, fromCustom: true });
+      setSaveSelected(!!trimmed);
+      return;
+    }
+    addFood(toFoodItem(source), saveToFavorites && !!trimmed);
+    resetCustom();
     setSearch('');
     setView('list');
   };
@@ -306,7 +392,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
 
   const backButton = (
     <button
-      onClick={() => { haptic(6); backToList(); }}
+      onClick={() => { haptic(6); goBack(); }}
       className="h-10 pl-2 pr-3.5 shrink-0 rounded-full bg-slate-800 text-slate-300 font-bold text-sm flex items-center gap-1 active:scale-95 transition"
     >
       <ChevronLeft className="w-4 h-4" />
@@ -363,16 +449,24 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   let body: React.ReactNode;
   let footer: React.ReactNode = undefined;
 
-  if (view === 'detail' && selected && detailResult) {
+  if (view === 'scan') {
+    body = <BarcodeScanner onProduct={handleScannedProduct} onManualEntry={handleScanManual} />;
+  } else if (view === 'detail' && selected && detailResult) {
     const valid = mult > 0;
     body = (
       <div className="p-4 space-y-4">
+        {selected.warning && (
+          <p role="alert" className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+            {selected.warning}
+          </p>
+        )}
         <PortionEditor key={selected.key} portion={selected.source.portion} mult={mult} onChange={setMult} />
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-slate-400">
             Porzione: <span className="text-white">{valid ? detailResult.portion : '—'}</span>
           </div>
           <NutritionPreview values={detailResult} dim={!valid} />
+          {selected.note && <p className="text-[11px] text-slate-500">{selected.note}</p>}
         </div>
 
         {!selected.saved && (
@@ -437,7 +531,8 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
           </div>
 
           {view === 'list' && (
-            <div className="flex items-center gap-2 px-3 bg-slate-950 border border-slate-800 rounded-xl focus-within:border-emerald-500">
+            <div className="flex gap-2">
+            <div className="flex-1 min-w-0 flex items-center gap-2 px-3 bg-slate-950 border border-slate-800 rounded-xl focus-within:border-emerald-500">
               <Search className="w-4 h-4 text-slate-500 shrink-0" />
               <input
                 type="text"
@@ -458,6 +553,14 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               )}
+            </div>
+            <button
+              onClick={openScan}
+              aria-label="Scansiona codice a barre"
+              className="w-12 shrink-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center active:scale-95 transition"
+            >
+              <ScanBarcode className="w-5 h-5" />
+            </button>
             </div>
           )}
         </div>
@@ -499,6 +602,11 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
           )
         ) : (
           <form id="fp-diet-custom" onSubmit={handleAddCustom} className="space-y-3.5">
+            {scanNotice && (
+              <p role="status" className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                {scanNotice}
+              </p>
+            )}
             <div>
               <label className="text-xs font-bold text-slate-400 block mb-1">Nome</label>
               <input
@@ -543,7 +651,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
                 : 'Va bene anche la virgola (12,5). Se lasci vuote le calorie, le calcolo dai macro.'}
             </p>
 
-            <label className={`flex items-center gap-3 min-h-11 cursor-pointer ${name.trim() ? '' : 'opacity-50'}`}>
+            {!scanNotice && <label className={`flex items-center gap-3 min-h-11 cursor-pointer ${name.trim() ? '' : 'opacity-50'}`}>
               <input
                 type="checkbox"
                 checked={saveToFavorites && !!name.trim()}
@@ -554,7 +662,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
               <span className="text-sm text-slate-300">
                 Salva nei preferiti{name.trim() ? '' : ' (serve il nome)'}
               </span>
-            </label>
+            </label>}
           </form>
         )}
       </div>
@@ -567,8 +675,9 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
           disabled={!customValid}
           className="w-full h-12 rounded-2xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 active:scale-95 transition"
         >
-          Aggiungi {MEAL_TO[mealType]}
-          {customValid ? ` · ${fmt(customKcal, 0)} kcal` : ''}
+          {scanNotice
+            ? 'Continua: scegli la quantità'
+            : `Aggiungi ${MEAL_TO[mealType]}${customValid ? ` · ${fmt(customKcal, 0)} kcal` : ''}`}
         </button>
       );
     }
@@ -579,10 +688,10 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   return (
     <BottomSheet
       tall
-      title={inDetail ? selected!.source.name : `Aggiungi ${MEAL_TO[mealType]}`}
-      subtitle={inDetail ? 'Scegli la quantità' : listSubtitle}
+      title={view === 'scan' ? 'Codice a barre' : inDetail ? selected!.source.name : `Aggiungi ${MEAL_TO[mealType]}`}
+      subtitle={view === 'scan' ? 'Inquadra il prodotto o scrivi il codice' : inDetail ? 'Scegli la quantità' : listSubtitle}
       onClose={onClose}
-      headerAction={inDetail ? backButton : doneButton}
+      headerAction={inDetail || view === 'scan' ? backButton : doneButton}
       footer={footer}
     >
       {body}
